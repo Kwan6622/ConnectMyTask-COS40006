@@ -1,5 +1,6 @@
 const Stripe = require('stripe');
 const paymentsRepository = require('./repository');
+const { sumProviderSettlements } = require('./providerEarnings');
 const notificationRepository = require('../notifications/repository');
 const { env } = require('../../config/env');
 const {
@@ -652,6 +653,14 @@ async function listMyPayments(currentUser) {
   });
 }
 
+async function getProviderEarnings(currentUser) {
+  if (normalizeRole(currentUser?.role) !== 'PROVIDER') {
+    throw Object.assign(new Error('Provider access required'), { statusCode: 403 });
+  }
+  const settlements = await paymentsRepository.listProviderSettlements(currentUser.id);
+  return sumProviderSettlements(settlements);
+}
+
 async function getTaskPaymentHistory(taskId, currentUser) {
   const task = await paymentsRepository.getTaskById(taskId);
   if (!task) {
@@ -691,6 +700,7 @@ module.exports = {
   refundEscrowForTask,
   handleWebhook,
   listMyPayments,
+  getProviderEarnings,
   getTaskPaymentHistory,
   computeSettlementBreakdown,
 };

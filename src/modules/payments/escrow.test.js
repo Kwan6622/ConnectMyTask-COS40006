@@ -316,6 +316,22 @@ test('closing unfunded dispute cannot invent held funds', async () => {
   await assert.rejects(tasks.updateTaskStatus(1, 'IN_PROGRESS', provider));
 });
 
+test('provider earnings is scoped to the authenticated provider', async () => {
+  const repository = require('./repository');
+  const original = repository.listProviderSettlements;
+  repository.listProviderSettlements = async (providerId) => {
+    assert.equal(providerId, provider.id);
+    return [{ taskId: 1, amount: 480000, providerPayoutAmount: 480000,
+      task: { status: 'PAID', escrowStatus: 'RELEASED', paymentStatus: 'RELEASED', payments: [], disputes: [] } }];
+  };
+  try {
+    await assert.rejects(payments.getProviderEarnings(requester), { statusCode: 403 });
+    assert.equal((await payments.getProviderEarnings(provider)).totalEarnings, 480000);
+  } finally {
+    repository.listProviderSettlements = original;
+  }
+});
+
 test('public task response exposes the ward but not trusted site coordinates', async () => {
   reset();
   state.task.locationId = 26743; // Ben Thanh ward

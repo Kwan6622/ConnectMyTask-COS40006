@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { taskStatusClasses } from '../utils/statusColors';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -14,6 +14,7 @@ import { Button } from '../components/common/Button';
 import { useAuthStore } from '../stores/auth.store';
 import { useTaskStore } from '../stores/task.store';
 import { formatVnd } from '../utils';
+import { api } from '../services/api';
 
 
 function statusLabel(status: string) {
@@ -23,6 +24,7 @@ function statusLabel(status: string) {
 export const ProviderDashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuthStore();
+  const [totalEarnings, setTotalEarnings] = useState<number | null>(null);
   const {
     assignedTasks,
     myBids,
@@ -45,19 +47,20 @@ export const ProviderDashboardPage: React.FC = () => {
     fetchAssignedTasks();
     fetchMyBids();
     fetchSavedTasks();
+    api.payment.getProviderEarnings()
+      .then((response) => setTotalEarnings(Number(response.data.totalEarnings)))
+      .catch(() => setTotalEarnings(null));
   }, [fetchAssignedTasks, fetchMyBids, fetchSavedTasks, navigate, user]);
 
   const stats = useMemo(() => {
     const activeTasks = assignedTasks.filter((task) => ['ASSIGNED', 'IN_PROGRESS', 'PENDING_CONFIRMATION'].includes(task.status)).length;
     const completedTasks = assignedTasks.filter((task) => ['COMPLETED', 'AWAITING_PAYMENT', 'PAID'].includes(task.status)).length;
     const totalBids = myBids.length;
-    const potentialRevenue = assignedTasks.reduce((sum, task) => sum + Number(task.escrowAmount ?? task.budget ?? 0), 0);
 
     return {
       activeTasks,
       completedTasks,
       totalBids,
-      potentialRevenue,
     };
   }, [assignedTasks, myBids]);
 
@@ -77,6 +80,9 @@ export const ProviderDashboardPage: React.FC = () => {
               fetchAssignedTasks();
               fetchMyBids();
               fetchSavedTasks();
+              api.payment.getProviderEarnings()
+                .then((response) => setTotalEarnings(Number(response.data.totalEarnings)))
+                .catch(() => setTotalEarnings(null));
             }}>
               <ArrowPathIcon className="w-4 h-4 mr-2" />
               Refresh
@@ -97,8 +103,8 @@ export const ProviderDashboardPage: React.FC = () => {
               <p className="text-2xl font-bold text-slate-900 mt-2">{stats.totalBids}</p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-sm text-slate-600">Assigned Value</p>
-              <p className="text-2xl font-bold text-slate-900 mt-2">{formatVnd(stats.potentialRevenue)}</p>
+              <p className="text-sm text-slate-600">Total Earnings · DEMO payout</p>
+              <p className="text-2xl font-bold text-slate-900 mt-2">{totalEarnings === null ? '—' : formatVnd(totalEarnings)}</p>
             </div>
           </div>
 

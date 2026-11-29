@@ -82,6 +82,23 @@ async function listPaymentsByPayer(payerId) {
   });
 }
 
+async function listProviderSettlements(providerId) {
+  return prisma.paymentTransaction.findMany({
+    where: { providerId, type: 'ESCROW_RELEASE', status: 'SUCCESS', lifecycleStatus: 'RELEASED' },
+    select: {
+      id: true, taskId: true, amount: true, providerPayoutAmount: true,
+      task: {
+        select: {
+          status: true, escrowStatus: true, paymentStatus: true,
+          payments: { where: { type: 'ESCROW_REFUND', status: 'REFUNDED' }, select: { id: true } },
+          disputes: { where: { status: { in: ['OPEN', 'UNDER_REVIEW'] } }, select: { id: true } },
+        },
+      },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  });
+}
+
 async function listPaymentsByTask(taskId) {
   return prisma.paymentTransaction.findMany({
     where: { taskId },
@@ -157,6 +174,7 @@ module.exports = {
   updatePaymentStatus,
   updateTaskState,
   listPaymentsByPayer,
+  listProviderSettlements,
   listPaymentsByTask,
   findLatestSuccessfulEscrowDeposit,
   findSuccessfulEscrowRelease,

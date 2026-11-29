@@ -32,6 +32,8 @@ router.get(
   paymentController.listMyPayments
 );
 
+router.get('/provider/earnings', authenticate, requireRoles('PROVIDER'), paymentController.getProviderEarnings);
+
 // GET /payments/task/:taskId
 router.get(
   '/task/:taskId',

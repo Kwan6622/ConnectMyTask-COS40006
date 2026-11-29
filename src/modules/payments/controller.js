@@ -40,6 +40,14 @@ async function listMyPayments(req, res, next) {
   }
 }
 
+async function getProviderEarnings(req, res, next) {
+  try {
+    return res.json(await paymentService.getProviderEarnings(req.user));
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function getTaskPaymentHistory(req, res, next) {
   try {
     const taskId = parseInt(req.params.taskId, 10);
@@ -55,5 +63,6 @@ module.exports = {
   confirmPayment,
   webhook,
   listMyPayments,
+  getProviderEarnings,
   getTaskPaymentHistory,
 };

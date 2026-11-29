@@ -205,6 +205,7 @@ class ApiService {
       this.api.post('/payments/create', data),
     confirmSession: (sessionId: string) => this.api.post('/payments/confirm-session', { sessionId }),
     getMine: () => this.api.get('/payments/me'),
+    getProviderEarnings: () => this.api.get('/payments/provider/earnings'),
     getTask: (taskId: string | number) => this.api.get(`/payments/task/${taskId}`),
   };
 
