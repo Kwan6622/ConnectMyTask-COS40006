@@ -608,6 +608,7 @@ export const TaskDetailPage: React.FC = () => {
                 )}
                 <div>
                   <p className="font-semibold text-dark-900 text-lg">{requester?.fullName || requester?.name || 'Anonymous'}</p>
+                  {user && (task.createdById || task.clientId) && <Button variant="outline" size="sm" onClick={() => navigate(`/users/${task.createdById || task.clientId}`)}>View requester profile</Button>}
                   {requester?.phone && <p className="text-dark-600">Phone: {requester.phone}</p>}
                   <div className="flex items-center gap-1 mt-2">
                     <StarIcon className="w-4 h-4 fill-yellow-400 text-yellow-400" />
@@ -649,6 +650,7 @@ export const TaskDetailPage: React.FC = () => {
                             <p className="font-semibold text-dark-900">
                               {bid.provider?.fullName || bid.provider?.name || 'Provider'}
                             </p>
+                            {bid.providerId && <Button variant="outline" size="sm" onClick={() => navigate(`/users/${bid.providerId}`)}>View provider profile</Button>}
                             <p className="text-sm text-dark-600">Your Offer: {formatVnd(Number((bid as any).price ?? bid.amount ?? 0))}</p>
                             <p className="text-xs text-dark-500 mt-1">
                               Rating: {Number(bid.provider?.rating || 0).toFixed(1)} ({bid.provider?.ratingCount || 0}) · Completed: {bid.provider?.completedTasks || 0} · Category expertise: {bid.provider?.expertiseMatch ? 'Yes' : 'Not listed'}
@@ -726,6 +728,7 @@ export const TaskDetailPage: React.FC = () => {
               <Card>
                 <h2 className="text-lg font-bold text-dark-900 mb-3">Assigned Provider</h2>
                 <p className="font-semibold text-dark-900">{task.assignedProvider.name}</p>
+                {user && task.assignedProviderId && <Button variant="outline" size="sm" onClick={() => navigate(`/users/${task.assignedProviderId}`)}>View provider profile</Button>}
                 <p className="text-sm text-dark-600 mt-1">
                   ⭐ {(providerRatingSummary?.averageRating ?? task.assignedProvider.rating ?? 0).toFixed(1)} ({providerRatingSummary?.totalReviews ?? 0} reviews)
                 </p>

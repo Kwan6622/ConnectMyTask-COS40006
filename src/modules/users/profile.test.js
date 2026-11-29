@@ -25,3 +25,32 @@ test('public profile uses privacy-safe repository projection', async () => {
   const user = await service.getUserById(4);
   assert.deepEqual(user, { id: 4, name: 'Public user', role: 'REQUESTER', providerRatingSummary: null });
 });
+
+test('mutual profiles expose only public fields in both viewing directions', async () => {
+  const original = repository.getPublicUserById;
+  const originalSummary = repository.getLatestProviderRatingsSummary;
+  repository.countCompletedTasks = async () => 3;
+  repository.getLatestProviderRatingsSummary = async () => ({ averageRating: 4, totalReviews: 1,
+    latestComments: [{ id: 1, rating: 4, comment: 'Good work', createdAt: '2026-11-01', fromUser: { name: 'Reviewer', email: 'private' } }] });
+  try {
+    for (const [viewer, target] of [['REQUESTER', 'PROVIDER'], ['PROVIDER', 'REQUESTER']]) {
+      repository.getPublicUserById = async id => ({ id, name: 'Member', role: target, skills: 'Repairs',
+        email: 'private', phone: 'private', passwordHash: 'private', streetAddress: 'private', homeLatitude: 1,
+        providerProfile: { certificates: [{ id: 2, title: 'Training', verificationStatus: 'VERIFIED', fileUrl: 'private' },
+          { id: 3, title: 'Pending', verificationStatus: 'PENDING' }] } });
+      const result = await service.getPublicProfile(4, { id: 5, role: viewer });
+      assert.equal(result.completedTasks, 3);
+      assert.equal(result.certificates.length, 1);
+      assert.equal(result.reviews[0].reviewerName, 'Reviewer');
+      assert.equal(JSON.stringify(result).includes('private'), false);
+      assert.equal(result.role, target);
+    }
+    await assert.rejects(service.getPublicProfile(4, null), { statusCode: 401 });
+    await assert.rejects(service.getPublicProfile(4, { id: 5, role: 'UNKNOWN' }), { statusCode: 403 });
+    repository.getPublicUserById = async () => null;
+    await assert.rejects(service.getPublicProfile(4, { id: 5, role: 'PROVIDER' }), { statusCode: 404 });
+  } finally {
+    repository.getPublicUserById = original;
+    repository.getLatestProviderRatingsSummary = originalSummary;
+  }
+});

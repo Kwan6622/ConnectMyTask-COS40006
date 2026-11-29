@@ -77,6 +77,36 @@ async function getMyProfile(currentUser) {
   };
 }
 
+async function getPublicProfile(id, currentUser) {
+  assertAuthenticated(currentUser);
+  if (!['REQUESTER', 'CLIENT', 'PROVIDER', 'ADMIN'].includes(normalizeRole(currentUser.role))) {
+    throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+  }
+  const user = await userRepository.getPublicUserById(id);
+  if (!user || !['REQUESTER', 'CLIENT', 'PROVIDER'].includes(user.role)) {
+    throw Object.assign(new Error('Profile not found'), { statusCode: 404 });
+  }
+  const [summary, completedTasks] = await Promise.all([
+    userRepository.getLatestProviderRatingsSummary(id),
+    userRepository.countCompletedTasks(id, user.role),
+  ]);
+  const profile = user.providerProfile;
+  return {
+    id: user.id, name: user.name, role: user.role, profilePhotoUrl: user.profilePhotoUrl,
+    bio: user.bio || profile?.shortBio || null, skills: user.skills || null,
+    memberSince: user.createdAt, completedTasks,
+    specialties: profile?.specialties || [],
+    certificates: (profile?.certificates || []).filter(cert => cert.verificationStatus === 'VERIFIED').map(cert => ({
+      id: cert.id, title: cert.title, certificateType: cert.certificateType, verificationStatus: cert.verificationStatus,
+    })),
+    averageRating: summary.averageRating, reviewCount: summary.totalReviews,
+    reviews: summary.latestComments.map(review => ({
+      id: review.id, rating: review.rating, comment: review.comment, createdAt: review.createdAt,
+      reviewerName: review.fromUser?.name || 'Member',
+    })),
+  };
+}
+
 async function updateProviderProfile(currentUser, payload) {
   assertAuthenticated(currentUser);
   assertProvider(currentUser);
@@ -185,6 +215,7 @@ async function locateHome(wardId, streetAddress) {
 }
 
 module.exports = {
+  getPublicProfile,
   createUser,
   getUserById,
   getMyProfile,
