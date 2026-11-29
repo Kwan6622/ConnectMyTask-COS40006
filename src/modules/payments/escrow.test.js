@@ -7,6 +7,10 @@ function mock(path, exports) {
 }
 let state, session, creates, failRelease, failRefund, event;
 let expires;
+let pinVerified = true;
+mock('../tasks/pin', { requireVerified: async () => {
+  if (!pinVerified) throw Object.assign(new Error('PIN required'), { statusCode: 409 });
+} });
 const mockEnv = { STRIPE_SECRET_KEY: 'mock-only', STRIPE_WEBHOOK_SECRET: 'mock-only', STRIPE_CURRENCY: 'vnd' };
 let queue = Promise.resolve();
 const copy = value => structuredClone(value);
@@ -326,4 +330,14 @@ test('public task response exposes the ward but not trusted site coordinates', a
   assert.equal(publicTask.siteAddress, undefined);
   assert.equal(publicTask.siteLatitude, undefined);
   assert.equal(publicTask.siteLongitude, undefined);
+});
+
+// PIN cryptography/attempts are exercised independently in tasks/pin.test.js.
+test('provider completion cannot bypass the PIN gate', async () => {
+  reset(); await fund(); verify(); pinVerified = false;
+  try {
+    await assert.rejects(tasks.createTaskProgressUpdate(1, { progressPercent: 100, markAsCompleted: true }, provider), { statusCode: 409 });
+    await assert.rejects(tasks.updateTaskStatus(1, 'PENDING_CONFIRMATION', provider), { statusCode: 409 });
+    assert.equal(state.task.escrowStatus, 'HELD');
+  } finally { pinVerified = true; }
 });

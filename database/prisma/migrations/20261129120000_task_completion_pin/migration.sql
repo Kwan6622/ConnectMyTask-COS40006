@@ -1,0 +1,11 @@
+CREATE TABLE "TASK_COMPLETION_PINS" (
+  "taskId" INTEGER PRIMARY KEY REFERENCES "TASKS"("id") ON DELETE CASCADE,
+  "providerId" INTEGER NOT NULL,
+  "siteVersion" INTEGER NOT NULL,
+  "encryptedPin" TEXT NOT NULL,
+  "attempts" INTEGER NOT NULL DEFAULT 0 CHECK ("attempts" >= 0 AND "attempts" <= 5),
+  "expiresAt" TIMESTAMP(3) NOT NULL,
+  "verifiedAt" TIMESTAMP(3),
+  "consumedAt" TIMESTAMP(3),
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

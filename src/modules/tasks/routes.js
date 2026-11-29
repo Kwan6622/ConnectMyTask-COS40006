@@ -38,6 +38,19 @@ const completionRateLimit = createRateLimitMiddleware({
   keyPrefix: 'task-completion',
 });
 
+const pin = require('./pin');
+for (const [method, suffix, action] of [
+  ['get', '', (req) => pin.status(Number(req.params.id), req.user)],
+  ['post', '', (req) => pin.issue(Number(req.params.id), req.user)],
+  ['post', '/verify', (req) => pin.verify(Number(req.params.id), req.body?.pin, req.user)],
+]) {
+  router[method](`/:id/completion-pin${suffix}`, authenticate, completionRateLimit,
+    createValidationMiddleware({ params: taskIdParamsSchema }), async (req, res, next) => {
+      res.set('Cache-Control', 'no-store');
+      try { res.json(await action(req)); } catch (error) { next(error); }
+    });
+}
+
 // POST /tasks
 router.post(
   '/',

@@ -1086,6 +1086,7 @@ async function createTaskProgressUpdate(taskId, payload, currentUser) {
   }
 
   const markAsCompleted = Boolean(payload.markAsCompleted);
+  if (markAsCompleted) await require('./pin').requireVerified(task);
   if (markAsCompleted && payload.progressPercent !== 100) {
     const err = new Error('Progress must be 100% before marking task as completed');
     err.statusCode = 400;

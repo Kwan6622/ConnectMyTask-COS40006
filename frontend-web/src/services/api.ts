@@ -80,6 +80,9 @@ class ApiService {
 
   // Task APIs
   tasks = {
+    pinStatus: (id: string) => this.api.get(`/tasks/${id}/completion-pin`),
+    issuePin: (id: string) => this.api.post(`/tasks/${id}/completion-pin`),
+    verifyPin: (id: string, pin: string) => this.api.post(`/tasks/${id}/completion-pin/verify`, { pin }),
     verifyAddress: (data: { wardId: number; streetName: string }) => this.api.post('/tasks/verify-address', data),
     getAll: (filters?: any) => this.api.get('/tasks', { params: filters }),
     getById: (id: string) => this.api.get(`/tasks/${id}`),

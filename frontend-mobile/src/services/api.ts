@@ -132,6 +132,9 @@ class ApiService {
   };
 
   tasks = {
+    pinStatus: (id: string) => apiClient.get(`/tasks/${id}/completion-pin`),
+    issuePin: (id: string) => apiClient.post(`/tasks/${id}/completion-pin`),
+    verifyPin: (id: string, pin: string) => apiClient.post(`/tasks/${id}/completion-pin/verify`, { pin }),
     // Expired tasks (requester only)
     getRepostSuggestions: (id: string | number) => apiClient.get(`/tasks/${id}/repost-suggestions`),
     repost: (id: string | number, data: Record<string, unknown>) => apiClient.patch(`/tasks/${id}/repost`, data),

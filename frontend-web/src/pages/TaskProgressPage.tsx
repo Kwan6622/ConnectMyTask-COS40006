@@ -1,3 +1,4 @@
+import { CompletionPin } from '../components/task/CompletionPin';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { moneyStatusClasses, taskStatusClasses, taskStatusTone } from '../utils/statusColors';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -491,6 +492,7 @@ export const TaskProgressPage: React.FC = () => {
             Back to Task Detail
           </Button>
 
+          {id && currentTask.status === 'IN_PROGRESS' && <CompletionPin taskId={id} requester={isOwner} />}
           <div className="rounded-3xl border border-slate-200 bg-white/90 backdrop-blur p-6 shadow-lg">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
