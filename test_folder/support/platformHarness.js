@@ -47,6 +47,7 @@ function createStore() {
     disputes: [],
     verifications: [],
     ratings: [],
+    completionPins: [],
     payments: [],
     savedTasks: [],
     tickets: [],
@@ -96,6 +97,17 @@ const pushNotification = (data) => {
 // Used directly by auth middleware, task-lock transactions and support routes.
 const fakePrisma = {
   $queryRaw: async () => [],
+  taskCompletionPin: {
+    findUnique: async ({ where }) => copy(store.completionPins.find(p => p.taskId === where.taskId) || null),
+    upsert: async ({ where, create, update }) => {
+      let row = store.completionPins.find(p => p.taskId === where.taskId);
+      if (row) Object.assign(row, update); else { row = { ...create }; store.completionPins.push(row); }
+      return copy(row);
+    },
+    update: async ({ where, data }) => copy(Object.assign(store.completionPins.find(p => p.taskId === where.taskId), data)),
+  },
+  dispute: { findFirst: async ({ where }) => copy(store.disputes.find(d => d.taskId === where.taskId && where.status.in.includes(d.status)) || null) },
+  taskActivityLog: { create: async ({ data }) => logActivity(data) },
   $transaction: async (work) => (typeof work === 'function' ? work(fakePrisma) : Promise.all(work)),
   user: {
     findUnique: async ({ where }) => copy(findUser(where.id)),
@@ -167,6 +179,7 @@ class FakeStripe {
 // ------------------------------------------------------ mocked modules
 function installMocks() {
   process.env.NODE_ENV = 'test';
+  process.env.TASK_PIN_SECRET = require('node:crypto').randomBytes(32).toString('hex');
   mockModule('config/env.js', {
     env: {
       NODE_ENV: 'test',
@@ -578,6 +591,9 @@ async function startPlatform() {
       expect(await api('POST', `/api/tracking/tasks/${ctx.task.id}/verify`, { token: provider.token, body: gpsFix(findTask(ctx.task.id)) }), 201, 'verify');
     }
     if (target >= 5) {
+      expect(await api('POST', `/api/tasks/${ctx.task.id}/progress`, { token: provider.token, body: { progressPercent: 50, note: 'Working' } }), 201, 'start work');
+      const issued = expect(await api('POST', `/api/tasks/${ctx.task.id}/completion-pin`, { token: requester.token }), 200, 'issue PIN');
+      expect(await api('POST', `/api/tasks/${ctx.task.id}/completion-pin/verify`, { token: provider.token, body: { pin: issued.pin } }), 200, 'verify PIN');
       expect(await api('POST', `/api/tasks/${ctx.task.id}/progress`, { token: provider.token, body: { progressPercent: 100, note: 'Done', markAsCompleted: true } }), 201, 'complete');
     }
     if (target >= 6) {
