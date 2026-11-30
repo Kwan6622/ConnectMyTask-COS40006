@@ -79,6 +79,10 @@ async function getProviderRatingSummary(req, res, next) {
 }
 
 module.exports = {
+  getPublicProfile: async (req, res, next) => {
+    try { res.json(await userService.getPublicProfile(Number(req.params.id), req.user)); }
+    catch (error) { next(error); }
+  },
   createUser,
   getUserById,
   updateProfile,

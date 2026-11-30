@@ -222,6 +222,7 @@ class ApiService {
 
   users = {
     getProfile: (id: string | number) => apiClient.get(`/users/${id}`),
+    getPublicProfile: (id: string | number) => apiClient.get(`/users/${id}/public-profile`),
     getMe: () => apiClient.get('/users/me'),
     updateProfile: (data: { name?: string; phone?: string | null; wardId?: number; streetAddress?: string | null; bio?: string | null; profilePhotoUrl?: string }) =>
       apiClient.patch('/users/me', data),

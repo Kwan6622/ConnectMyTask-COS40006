@@ -164,7 +164,7 @@ export const ProviderDashboardPage: React.FC = () => {
                             {task.title}
                           </Link>
                           <p className="text-sm text-slate-600 mt-1">
-                            Requester: <span className="font-semibold text-slate-800">{task.createdBy?.name || 'Unknown'}</span>
+                            Requester: <Link className="font-semibold text-indigo-700 underline" to={`/users/${task.createdById || task.clientId}`}>{task.createdBy?.name || 'View profile'}</Link>
                           </p>
                           <p className="text-sm text-slate-600">Original budget: <span className="font-semibold text-slate-800">{task.budget != null ? formatVnd(task.budget) : 'Flexible'}</span></p>
                           {task.escrowAmount != null && <p className="text-sm text-indigo-700">Agreed price: <span className="font-semibold">{formatVnd(task.escrowAmount)}</span></p>}

@@ -29,6 +29,9 @@ router.patch(
 
 router.get('/me', authenticate, userController.getMyProfile);
 
+router.get('/:id/public-profile', authenticate,
+  createValidationMiddleware({ params: getUserParamsSchema }), userController.getPublicProfile);
+
 router.get(
   '/:id',
   createValidationMiddleware({ params: getUserParamsSchema }),

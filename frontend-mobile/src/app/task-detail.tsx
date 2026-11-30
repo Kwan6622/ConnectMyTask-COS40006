@@ -320,6 +320,8 @@ export default function TaskDetailScreen(): React.ReactElement {
             <InfoRow label="Location" value={currentTask.location} />
             {currentTask.isApproximateLocation ? <InfoRow label="Address" value="Nearby address (within 100 m)" /> : null}
             <InfoRow label="Posted by" value={postedBy} />
+            {isAuthenticated && (currentTask.createdById || currentTask.clientId) && <Button title="View requester profile" variant="outline" size="sm" onPress={() => router.push({ pathname: "/public-profile", params: { id: String(currentTask.createdById || currentTask.clientId) } })} />}
+            {isAuthenticated && currentTask.assignedProviderId && <Button title="View assigned provider profile" variant="outline" size="sm" onPress={() => router.push({ pathname: "/public-profile", params: { id: String(currentTask.assignedProviderId) } })} />}
             <InfoRow label="Due date" value={dueDate ? formatDate(dueDate) : "Flexible"} />
             <InfoRow label="Created" value={formatDate(currentTask.createdAt)} />
             <InfoRow label="Bid slots" value={`${bidCount}/${maxBids}`} />
@@ -439,6 +441,7 @@ export default function TaskDetailScreen(): React.ReactElement {
                   <View key={String(bid.id)} style={styles.bidItem}>
                     <View style={styles.topRow}>
                       <Text style={styles.bidProvider}>{bidProvider}</Text>
+                      {bid.providerId && <Button title="View profile" variant="outline" size="sm" onPress={() => router.push({ pathname: "/public-profile", params: { id: String(bid.providerId) } })} />}
                       <Text style={styles.bidPrice}>{formatCurrency(amount)}</Text>
                     </View>
                     <Text style={styles.bidMeta}>Status: {String(bid.status || "PENDING")}</Text>

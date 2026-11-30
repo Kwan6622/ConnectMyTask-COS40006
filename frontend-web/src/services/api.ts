@@ -147,6 +147,7 @@ class ApiService {
   // User APIs
   users = {
     getProfile: (id: string) => this.api.get(`/users/${id}`),
+    getPublicProfile: (id: string) => this.api.get(`/users/${id}/public-profile`),
     getMe: () => this.api.get('/users/me'),
     updateProfile: (data: { name?: string; phone?: string | null; wardId?: number; streetAddress?: string | null; bio?: string | null; profilePhotoUrl?: string }) =>
       this.api.patch('/users/me', data),

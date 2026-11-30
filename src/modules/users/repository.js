@@ -24,6 +24,7 @@ async function getPublicUserById(id) {
     where: { id },
     select: {
       id: true, name: true, role: true, profilePhotoUrl: true, rating: true, bio: true,
+      skills: true, createdAt: true,
       providerProfile: {
         select: {
           specialties: true, city: true, safetyComplianceAgreed: true, shortBio: true,
@@ -41,6 +42,13 @@ async function getPublicUserById(id) {
 function toSafePrivateUser(user) {
   const { passwordHash: _passwordHash, failedLoginAttempts: _failedLoginAttempts, lockoutUntil: _lockoutUntil, tokenVersion: _tokenVersion, ...safe } = user;
   return safe;
+}
+
+async function countCompletedTasks(userId, role) {
+  return prisma.task.count({ where: {
+    ...(role === 'PROVIDER' ? { assignedProviderId: userId } : { createdById: userId }),
+    status: { in: ['COMPLETED', 'AWAITING_PAYMENT', 'PAID'] },
+  } });
 }
 
 async function updateProfile(id, data) {
@@ -138,6 +146,7 @@ async function getLatestProviderRatingsSummary(providerId) {
 }
 
 module.exports = {
+  countCompletedTasks,
   createUser,
   getUserById,
   getPublicUserById,

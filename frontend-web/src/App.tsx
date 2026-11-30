@@ -6,6 +6,7 @@ import { Footer } from './components/layout/Footer';
 const HomePage = lazy(() => import('./pages/HomePage').then((module) => ({ default: module.HomePage })));
 const LoginPage = lazy(() => import('./pages/LoginPage').then((module) => ({ default: module.LoginPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((module) => ({ default: module.ProfilePage })));
+const PublicProfilePage = lazy(() => import('./pages/PublicProfilePage').then((module) => ({ default: module.PublicProfilePage })));
 const TaskBrowsePage = lazy(() => import('./pages/TaskBrowsePage').then((module) => ({ default: module.TaskBrowsePage })));
 const TaskDetailPage = lazy(() => import('./pages/TaskDetailPage').then((module) => ({ default: module.TaskDetailPage })));
 const TaskPostPage = lazy(() => import('./pages/TaskPostPage').then((module) => ({ default: module.TaskPostPage })));
@@ -61,6 +62,7 @@ function App() {
               path="/profile"
               element={user ? <ProfilePage /> : <Navigate to="/" replace />}
             />
+            <Route path="/users/:id" element={user ? <PublicProfilePage /> : <Navigate to="/login" replace />} />
             <Route
               path="/saved-tasks"
               element={user ? <SavedTasksPage /> : <Navigate to="/" replace />}
