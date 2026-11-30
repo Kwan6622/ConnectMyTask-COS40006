@@ -110,6 +110,7 @@ model ProviderCertificate {
 }
 
 model Task {
+  completionPin TaskCompletionPin?
   id                    Int               @id @default(autoincrement())
   title                 String
   description           String
@@ -517,6 +518,21 @@ model TaskLocationVerification {
   @@index([taskId, providerId, expiresAt])
   @@index([taskId, revokedAt])
   @@map("TASK_LOCATION_VERIFICATIONS")
+}
+
+model TaskCompletionPin {
+  taskId     Int      @id
+  task       Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  providerId Int
+  siteVersion Int
+  encryptedPin String
+  consumedAt DateTime?
+  attempts   Int      @default(0)
+  expiresAt  DateTime
+  verifiedAt DateTime?
+  createdAt  DateTime @default(now())
+
+  @@map("TASK_COMPLETION_PINS")
 }
 
 model AiInsight {

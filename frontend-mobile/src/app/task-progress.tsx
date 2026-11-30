@@ -1,3 +1,4 @@
+import { CompletionPin } from '@/components/CompletionPin';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Image, Pressable, StyleSheet, Text, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
@@ -385,6 +386,7 @@ export default function TaskProgressPage(): React.ReactElement {
         </View>
       </Card>
 
+      {selectedTaskId && currentTask && String(currentTask.id) === selectedTaskId && (isOwner || isAssignedProvider) && currentTask.status === 'IN_PROGRESS' ? <CompletionPin taskId={selectedTaskId} requester={isOwner} /> : null}
       {selectedTaskId && currentTask && String(currentTask.id) === selectedTaskId ? (
         <>
           <Card>
