@@ -366,6 +366,7 @@ export const TaskProgressPage: React.FC = () => {
       toast.success(result.settlementPending
         ? 'Completion confirmed. Escrow remains held; settlement can be retried.'
         : 'Completion confirmed. TEST/DEMO settlement recorded; no Stripe Connect payout was sent.');
+      if (!result.settlementPending) navigate(`/tasks/${id}?review=1`);
     } catch (error: any) {
       const message = error?.response?.data?.message || error?.message || 'Failed to confirm completion';
       toast.error(message);

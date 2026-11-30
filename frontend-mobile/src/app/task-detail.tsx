@@ -1,3 +1,4 @@
+import { TaskReview } from '@/components/TaskReview';
 import React, { useEffect, useMemo, useState } from "react";
 import { Alert, AppState, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -27,7 +28,7 @@ import {
 
 export default function TaskDetailScreen(): React.ReactElement {
   const router = useRouter();
-  const { taskId } = useLocalSearchParams<{ taskId?: string }>();
+  const { taskId, review } = useLocalSearchParams<{ taskId?: string; review?: string }>();
   const user = useAuthStore((state) => state.user);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const { currentTask, isLoading, fetchTaskById, saveTask, unsaveTask, savedTaskIds } = useTaskStore((state) => ({
@@ -327,6 +328,8 @@ export default function TaskDetailScreen(): React.ReactElement {
           </View>
         </View>
       </Card>
+
+      {taskId && String(currentTask.createdById) === String(user?.id) && <TaskReview taskId={taskId} autoOpen={review === '1'} onDismiss={() => router.setParams({ review: '' })} />}
 
       {canViewTaskTracking ? <TaskTrackingMap task={currentTask} user={user} /> : null}
 

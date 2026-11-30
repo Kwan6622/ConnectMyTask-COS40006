@@ -1,7 +1,7 @@
 const reviewsRepository = require('./repository');
 
 async function createReview(payload) {
-  return reviewsRepository.createReview(payload);
+  throw Object.assign(new Error('Use the authenticated /api/ratings endpoint'), { statusCode: 410 });
 }
 
 async function getReviewsForProvider(providerId) {
