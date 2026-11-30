@@ -17,7 +17,6 @@ import { uploadImageToCloudinary } from "@/utils/cloudinaryUpload";
 import { isVerificationCurrent } from "@/utils/locationVerification";
 import {
   formatCurrency,
-  formatDate,
   formatDateTime,
   formatTaskStatusLabel,
   getStatusVariant,
@@ -49,7 +48,6 @@ export default function TaskProgressPage(): React.ReactElement {
     updateTaskSubtaskStatus,
     confirmTaskCompletion,
     openTaskDispute,
-    isLoading,
   } = useTaskStore((state) => ({
     requesterTasks: state.requesterTasks,
     assignedTasks: state.assignedTasks,
@@ -66,7 +64,6 @@ export default function TaskProgressPage(): React.ReactElement {
     updateTaskSubtaskStatus: state.updateTaskSubtaskStatus,
     confirmTaskCompletion: state.confirmTaskCompletion,
     openTaskDispute: state.openTaskDispute,
-    isLoading: state.isLoading,
   }));
 
   const [progressPercent, setProgressPercent] = useState("");
@@ -257,6 +254,10 @@ export default function TaskProgressPage(): React.ReactElement {
 
     try {
       const result = await confirmTaskCompletion(selectedTaskId);
+      if (!result.settlementPending) {
+        router.push({ pathname: '/task-detail', params: { taskId: selectedTaskId, review: '1' } });
+        return;
+      }
       Alert.alert(
         "Completion confirmed",
         result.settlementPending

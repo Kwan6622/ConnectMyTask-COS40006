@@ -1,6 +1,14 @@
 const ratingsRepository = require('./repository');
 
-const COMPLETED_STATUSES = new Set(['COMPLETED']);
+const { withTaskLock } = require('../../database/taskTransaction');
+const { createRatingSchema } = require('./validation');
+
+function isSettled(task) {
+  return task.status === 'PAID' && task.escrowStatus === 'RELEASED' && task.paymentStatus === 'RELEASED'
+    && task.payments.some(p => p.type === 'ESCROW_RELEASE' && p.status === 'SUCCESS'
+      && p.lifecycleStatus === 'RELEASED' && p.providerId === task.assignedProviderId)
+    && !task.payments.some(p => p.type === 'ESCROW_REFUND' && p.status === 'REFUNDED');
+}
 
 function toNumber(value) {
   const parsed = Number(value);
@@ -22,7 +30,8 @@ function assertAuthenticated(currentUser) {
 function resolveRatingDirection(task, currentUser) {
   const userId = Number(currentUser.id);
 
-  if (Number(task.createdById) === userId) {
+  if (['REQUESTER', 'CLIENT'].includes(toRole(currentUser.role)) && Number(task.createdById) === userId) {
+    if (Number(task.assignedProviderId) === userId) throw Object.assign(new Error('Self-rating is not allowed'), { statusCode: 400 });
     if (!task.assignedProviderId) {
       const err = new Error('This task has no assigned provider to review');
       err.statusCode = 400;
@@ -40,13 +49,13 @@ function resolveRatingDirection(task, currentUser) {
   throw err;
 }
 
-async function recalculateUserRating(userId) {
+async function recalculateUserRating(userId, persist = false) {
   const stats = await ratingsRepository.getRatingStatsForUser(userId);
   const averageRating = Number(stats?._avg?.rating || 0);
   const totalReviews = Number(stats?._count?.rating || 0);
 
   const roundedAverage = totalReviews > 0 ? Number(averageRating.toFixed(2)) : 0;
-  await ratingsRepository.updateUserRating(userId, roundedAverage);
+  if (persist) await ratingsRepository.updateUserRating(userId, roundedAverage);
 
   return {
     averageRating: roundedAverage,
@@ -56,60 +65,28 @@ async function recalculateUserRating(userId) {
 
 async function createRating(payload, currentUser) {
   assertAuthenticated(currentUser);
-
-  const taskId = toNumber(payload.taskId);
-  if (!Number.isInteger(taskId) || taskId <= 0) {
-    const err = new Error('Invalid task id');
-    err.statusCode = 400;
-    throw err;
+  const parsed = createRatingSchema.safeParse(payload);
+  if (!parsed.success) throw Object.assign(new Error('Provide a 1–5 star rating and a comment of at most 500 characters'), { statusCode: 400 });
+  const { taskId, rating, comment, toUserId } = parsed.data;
+  try {
+    return await withTaskLock(taskId, async () => {
+      const task = await ratingsRepository.findTaskForRating(taskId);
+      if (!task) throw Object.assign(new Error('Task not found'), { statusCode: 404 });
+      const direction = resolveRatingDirection(task, currentUser);
+      if (!isSettled(task)) throw Object.assign(new Error('Ratings require requester confirmation and successful escrow settlement'), { statusCode: 400 });
+      if (toUserId != null && toUserId !== direction.toUserId) throw Object.assign(new Error('Invalid review target'), { statusCode: 400 });
+      if (await ratingsRepository.findExistingRating(taskId)) throw Object.assign(new Error('This task already has an immutable review'), { statusCode: 409 });
+      // Serialize aggregates across different tasks for the same provider.
+      await ratingsRepository.lockProviderForRating(direction.toUserId);
+      const record = await ratingsRepository.createRating({ taskId, fromUserId: direction.fromUserId,
+        toUserId: direction.toUserId, rating, comment: comment || null });
+      const summary = await recalculateUserRating(direction.toUserId, true);
+      return { ...record, summary, direction: direction.direction };
+    });
+  } catch (error) {
+    if (error.code === 'P2002') throw Object.assign(new Error('This task already has an immutable review'), { statusCode: 409 });
+    throw error;
   }
-
-  const task = await ratingsRepository.findTaskForRating(taskId);
-  if (!task) {
-    const err = new Error('Task not found');
-    err.statusCode = 404;
-    throw err;
-  }
-
-  if (!COMPLETED_STATUSES.has(String(task.status || '').toUpperCase())) {
-    const err = new Error('Ratings are only allowed after task completion');
-    err.statusCode = 400;
-    throw err;
-  }
-
-  const direction = resolveRatingDirection(task, currentUser);
-
-  if (payload.toUserId != null) {
-    const requestedToUserId = toNumber(payload.toUserId);
-    if (!Number.isInteger(requestedToUserId) || requestedToUserId !== direction.toUserId) {
-      const err = new Error('Invalid review target for this task');
-      err.statusCode = 400;
-      throw err;
-    }
-  }
-
-  const duplicate = await ratingsRepository.findExistingRating(taskId, direction.fromUserId, direction.toUserId);
-  if (duplicate) {
-    const err = new Error('You have already submitted a review for this user on this task');
-    err.statusCode = 409;
-    throw err;
-  }
-
-  const ratingRecord = await ratingsRepository.createRating({
-    taskId,
-    fromUserId: direction.fromUserId,
-    toUserId: direction.toUserId,
-    rating: payload.rating,
-    comment: payload.comment || null,
-  });
-
-  const summary = await recalculateUserRating(direction.toUserId);
-
-  return {
-    ...ratingRecord,
-    summary,
-    direction: direction.direction,
-  };
 }
 
 async function getUserRatings(userIdRaw) {
@@ -147,24 +124,19 @@ async function getMyTaskRatingStatus(taskIdRaw, currentUser) {
     throw err;
   }
 
-  if (!COMPLETED_STATUSES.has(String(task.status || '').toUpperCase())) {
-    return {
-      canRate: false,
-      hasRated: false,
-      reason: 'Task is not completed yet',
-    };
+  if (Number(task.createdById) === Number(currentUser.id) && ['REQUESTER', 'CLIENT'].includes(toRole(currentUser.role)) && !task.assignedProviderId) {
+    return { canRate: false, hasRated: false, reason: 'Awaiting provider assignment and successful settlement', rating: null };
   }
-
   const direction = resolveRatingDirection(task, currentUser);
-  const existing = await ratingsRepository.findExistingRating(task.id, direction.fromUserId, direction.toUserId);
-
+  const existing = await ratingsRepository.findExistingRating(task.id);
   return {
-    canRate: true,
+    canRate: !existing && isSettled(task),
     hasRated: Boolean(existing),
+    reason: isSettled(task) ? null : 'Awaiting requester confirmation and successful settlement',
     toUserId: direction.toUserId,
     direction: direction.direction,
     rating: existing || null,
-    isRequester: toRole(currentUser.role) === 'REQUESTER' || toRole(currentUser.role) === 'CLIENT',
+    isRequester: true,
   };
 }
 

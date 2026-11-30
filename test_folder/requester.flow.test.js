@@ -400,14 +400,37 @@ describe('R8 Notifications and ratings', () => {
     assert.equal(res.status, 400);
   });
 
-  test('R8.3 FR-B4 requester rates the provider after confirming completion (task is PAID)', {
-    todo: 'GAP: ratings/service.js only accepts status COMPLETED, but confirm-completion moves the task straight to PAID',
-  }, async () => {
+  test('R8.3 FR-B4 requester rates the provider after confirming completion (task is PAID)', async () => {
     const { requester, provider } = await pair();
     const { task } = await p.advanceTask('PAID', { requester, provider });
     const res = await p.api('POST', '/api/ratings', { token: requester.token, body: { taskId: task.id, rating: 5, comment: 'Great job' } });
     assert.equal(res.status, 201);
   });
+
+  test('R8.4 persisted eligibility, validation, immutable review and authorization through HTTP', async () => {
+    const { requester, provider } = await pair();
+    const { task } = await p.advanceTask('PAID', { requester, provider });
+    const statusUrl = `/api/tasks/${task.id}/ratings/me`;
+    for (let visit = 0; visit < 2; visit++) {
+      const status = await p.api('GET', statusUrl, { token: requester.token });
+      assert.equal(status.status, 200); assert.equal(status.body.canRate, true);
+    }
+    assert.equal((await p.api('GET', statusUrl, { token: provider.token })).status, 403);
+    assert.equal((await p.api('POST', '/api/ratings', { body: { taskId: task.id, rating: 5 } })).status, 401);
+    assert.equal((await p.api('POST', '/api/ratings', { token: provider.token, body: { taskId: task.id, rating: 5 } })).status, 403);
+    assert.equal((await p.api('POST', '/api/ratings', { token: requester.token, body: { taskId: task.id, rating: 6 } })).status, 400);
+    const saved = await p.api('POST', '/api/ratings', { token: requester.token, body: { taskId: task.id, rating: 4 } });
+    assert.equal(saved.status, 201);
+    assert.equal((await p.api('POST', '/api/ratings', { token: requester.token, body: { taskId: task.id, rating: 1 } })).status, 409);
+    for (const method of ['PATCH', 'DELETE']) {
+      assert.equal((await p.api(method, `/api/ratings/${saved.body.id}`, { token: requester.token, body: { rating: 1 } })).status, 404);
+    }
+    const status = await p.api('GET', statusUrl, { token: requester.token });
+    assert.equal(status.body.canRate, false); assert.equal(status.body.hasRated, true); assert.equal(status.body.rating.rating, 4);
+    const summary = await p.api('GET', `/api/providers/${provider.id}/rating-summary`);
+    assert.equal(summary.body.averageRating, 4); assert.equal(summary.body.totalReviews, 1);
+  });
+
 });
 
 describe('R9 City and ward location (two-level units since 1 July 2025)', () => {

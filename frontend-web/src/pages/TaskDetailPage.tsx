@@ -66,9 +66,11 @@ export const TaskDetailPage: React.FC = () => {
   const [cancelReason, setCancelReason] = useState('');
   const [requesterRatingSummary, setRequesterRatingSummary] = useState<{ averageRating: number; totalReviews: number } | null>(null);
   const [providerRatingSummary, setProviderRatingSummary] = useState<{ averageRating: number; totalReviews: number } | null>(null);
-  const [myRatingStatus, setMyRatingStatus] = useState<{ canRate: boolean; hasRated: boolean; toUserId?: number; reason?: string } | null>(null);
+  const [myRatingStatus, setMyRatingStatus] = useState<{ canRate: boolean; hasRated: boolean; toUserId?: number; reason?: string; rating?: { rating: number; comment?: string; createdAt: string } } | null>(null);
+  const [ratingLoadError, setRatingLoadError] = useState('');
+  const [ratingRetry, setRatingRetry] = useState(0);
   const [showReviewModal, setShowReviewModal] = useState(false);
-  const [reviewScore, setReviewScore] = useState(5);
+  const [reviewScore, setReviewScore] = useState(0);
   const [reviewComment, setReviewComment] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [taskBids, setTaskBids] = useState<any[]>([]);
@@ -145,19 +147,21 @@ export const TaskDetailPage: React.FC = () => {
   }, [user, fetchSavedTasks]);
 
   useEffect(() => {
-    if (!id || !user) {
-      setMyRatingStatus(null);
-      return;
+    let active = true;
+    setMyRatingStatus(null); setRatingLoadError('');
+    if (!id || !user || !isOwner) return;
+    api.ratings.getMyTaskRatingStatus(id).then(response => { if (active) setMyRatingStatus(response.data); })
+      .catch(() => { if (active) setRatingLoadError('Could not load review eligibility.'); });
+    return () => { active = false; };
+  }, [id, user, isOwner, currentTask?.status, ratingRetry]);
+
+  useEffect(() => {
+    if (searchParams.get('review') === '1' && myRatingStatus?.canRate && !myRatingStatus.hasRated) {
+      setShowReviewModal(true);
+      const next = new URLSearchParams(searchParams); next.delete('review');
+      setSearchParams(next, { replace: true });
     }
-    api.ratings
-      .getMyTaskRatingStatus(id)
-      .then((response) => {
-        setMyRatingStatus(response.data || null);
-      })
-      .catch(() => {
-        setMyRatingStatus(null);
-      });
-  }, [id, user, currentTask?.status]);
+  }, [myRatingStatus, searchParams, setSearchParams]);
 
   useEffect(() => {
     const paymentState = searchParams.get('payment');
@@ -305,39 +309,26 @@ export const TaskDetailPage: React.FC = () => {
   };
 
   const handleSubmitReview = async () => {
+    if (isSubmittingReview || reviewScore < 1) return;
     if (!id || !myRatingStatus?.toUserId) {
       toast.error('Cannot submit review for this task');
       return;
     }
     setIsSubmittingReview(true);
     try {
-      await api.ratings.create({
-        taskId: Number(id),
-        toUserId: Number(myRatingStatus.toUserId),
-        rating: reviewScore,
+      const submitted = await api.ratings.create({
+        taskId: Number(id), toUserId: Number(myRatingStatus.toUserId), rating: reviewScore,
         comment: reviewComment.trim() || undefined,
       });
-      toast.success('Review submitted successfully');
+      setMyRatingStatus(prev => prev ? { ...prev, canRate: false, hasRated: true, rating: submitted.data } : prev);
+      setProviderRatingSummary(submitted.data.summary);
       setShowReviewModal(false);
-      setReviewComment('');
-      setMyRatingStatus((prev) => (prev ? { ...prev, hasRated: true } : prev));
-      const response = await api.ratings.getMyTaskRatingStatus(id);
-      setMyRatingStatus(response.data || null);
-      if (currentTask?.createdById) {
-        const requesterResponse = await api.ratings.getUserRatings(currentTask.createdById);
-        setRequesterRatingSummary({
-          averageRating: Number(requesterResponse.data?.averageRating || 0),
-          totalReviews: Number(requesterResponse.data?.totalReviews || 0),
-        });
-      }
-      if (currentTask?.assignedProviderId) {
-        const providerResponse = await api.ratings.getUserRatings(currentTask.assignedProviderId);
-        setProviderRatingSummary({
-          averageRating: Number(providerResponse.data?.averageRating || 0),
-          totalReviews: Number(providerResponse.data?.totalReviews || 0),
-        });
-      }
+      toast.success('Review submitted successfully');
     } catch (error: any) {
+      api.ratings.getMyTaskRatingStatus(id).then(response => {
+        setMyRatingStatus(response.data);
+        if (response.data.hasRated) setShowReviewModal(false);
+      }).catch(() => {});
       const message = error?.response?.data?.message || error?.message || 'Failed to submit review';
       toast.error(message);
     } finally {
@@ -770,6 +761,12 @@ export const TaskDetailPage: React.FC = () => {
               </Card>
             )}
 
+            {isOwner && !myRatingStatus && <Card><p>{ratingLoadError || 'Loading review eligibility…'}</p>{ratingLoadError && <Button onClick={() => setRatingRetry(n => n + 1)}>Retry</Button>}</Card>}
+            {myRatingStatus?.hasRated && myRatingStatus.rating && <Card>
+              <h2 className="font-bold">Your review</h2><p>{myRatingStatus.rating.rating}/5 stars</p>
+              <p>{myRatingStatus.rating.comment || 'No written comment.'}</p>
+              <p className="text-sm text-dark-500">Submitted {new Date(myRatingStatus.rating.createdAt).toLocaleDateString()} · Reviews cannot be edited.</p>
+            </Card>}
             {canLeaveReview && (
               <Card>
                 <h2 className="text-lg font-bold text-dark-900 mb-3">Leave a Review</h2>
@@ -990,11 +987,11 @@ export const TaskDetailPage: React.FC = () => {
               onClick={() => setShowReviewModal(false)}
               disabled={isSubmittingReview}
             >
-              Cancel
+              Rate later
             </Button>
             <Button
               onClick={handleSubmitReview}
-              disabled={isSubmittingReview}
+              disabled={isSubmittingReview || reviewScore < 1}
             >
               {isSubmittingReview ? 'Submitting...' : 'Submit Review'}
             </Button>

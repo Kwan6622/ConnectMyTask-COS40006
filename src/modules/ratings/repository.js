@@ -1,9 +1,8 @@
-const { prisma } = require('../../database/prisma');
+const { prisma } = require('../../database/taskTransaction');
 
 const userLiteSelect = {
   id: true,
   name: true,
-  email: true,
   role: true,
   profilePhotoUrl: true,
 };
@@ -17,20 +16,19 @@ async function findTaskForRating(taskId) {
       status: true,
       createdById: true,
       assignedProviderId: true,
+      escrowStatus: true, paymentStatus: true,
+      payments: { where: { type: { in: ['ESCROW_RELEASE', 'ESCROW_REFUND'] } },
+        select: { type: true, status: true, lifecycleStatus: true, providerId: true } },
     },
   });
 }
 
-async function findExistingRating(taskId, fromUserId, toUserId) {
-  return prisma.rating.findUnique({
-    where: {
-      taskId_fromUserId_toUserId: {
-        taskId,
-        fromUserId,
-        toUserId,
-      },
-    },
-  });
+async function findExistingRating(taskId) {
+  return prisma.rating.findFirst({ where: { taskId } });
+}
+
+async function lockProviderForRating(userId) {
+  await prisma.$queryRaw`SELECT id FROM "USERS" WHERE id = ${userId} FOR UPDATE`;
 }
 
 async function createRating(data) {
@@ -114,6 +112,7 @@ async function updateUserRating(userId, value) {
 }
 
 module.exports = {
+  lockProviderForRating,
   findTaskForRating,
   findExistingRating,
   createRating,

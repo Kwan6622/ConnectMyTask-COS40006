@@ -402,9 +402,10 @@ function installMocks() {
   mockModule('modules/ratings/repository.js', {
     findTaskForRating: async (taskId) => {
       const t = findTask(taskId);
-      return t ? { id: t.id, title: t.title, status: t.status, createdById: t.createdById, assignedProviderId: t.assignedProviderId } : null;
+      return t ? { ...copy(t), payments: copy(store.payments.filter(p => p.taskId === taskId)) } : null;
     },
-    findExistingRating: async (taskId, fromUserId, toUserId) => copy(store.ratings.find((r) => r.taskId === taskId && r.fromUserId === fromUserId && r.toUserId === toUserId) || null),
+    findExistingRating: async (taskId) => copy(store.ratings.find((r) => r.taskId === taskId) || null),
+    lockProviderForRating: async () => {},
     createRating: async (data) => { const row = { id: nextId(), createdAt: now(), ...data }; store.ratings.push(row); return copy(row); },
     listRatingsForUser: async (userId) => copy(store.ratings.filter((r) => r.toUserId === userId)),
     getRatingStatsForUser: async (userId) => ratingStats(userId),
