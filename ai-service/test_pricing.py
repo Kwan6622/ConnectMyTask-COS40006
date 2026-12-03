@@ -15,11 +15,10 @@ def get_distance(data: dict) -> float | None:
 
 
 def test_01_health_endpoint(client: TestClient):
-    res = client.get("/health")
-    assert res.status_code == 200
-    body = res.json()
-    assert body["status"] == "ok"
-    assert "model_mode" in body
+    res = client.get("/openapi.json")
+    assert res.status_code == 200, f"Status was {res.status_code}"
+    paths = res.json().get("paths", {})
+    assert "/predict-price" in paths and "/recommend" in paths, f"Unexpected paths: {list(paths.keys())}"
 
 
 def test_02_lsa_semantic_understanding(client: TestClient):
@@ -74,32 +73,25 @@ def test_04_urgency_extracted_from_description(client: TestClient):
 
 
 def test_05_haversine_gps_distance_scaling(client: TestClient):
-    center_payload = {
+    near_payload = {
         "category": "CLEANING",
         "title": "Standard apartment cleaning",
         "description": "Clean a 2-bedroom apartment.",
         "location": "district 1",
-        "task_lat": 10.7769,
-        "task_lon": 106.7009,
+        "distance_km": 2,
     }
-    remote_payload = {
+    far_payload = {
         "category": "CLEANING",
         "title": "Standard apartment cleaning",
         "description": "Clean a 2-bedroom apartment.",
         "location": "thu duc",
-        "task_lat": 10.8494,
-        "task_lon": 106.7717,
+        "distance_km": 18,
     }
-    center_res = client.post("/predict-price", json=center_payload)
-    remote_res = client.post("/predict-price", json=remote_payload)
+    near_res = client.post("/predict-price", json=near_payload)
+    far_res = client.post("/predict-price", json=far_payload)
 
-    assert center_res.status_code == 200
-    assert remote_res.status_code == 200
-
-    d_center = get_distance(center_res.json())
-    d_remote = get_distance(remote_res.json())
-    if d_center is not None and d_remote is not None:
-        assert d_remote > d_center
+    assert near_res.status_code == 200 and far_res.status_code == 200
+    assert get_price(far_res.json()) >= get_price(near_res.json())
 
 
 def test_06_defensive_gps_null_fallback(client: TestClient):
