@@ -1,0 +1,10 @@
+diff --git a/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt b/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
+index 8f13054..76fbfa2 100644
+--- a/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
++++ b/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
+@@ -123,4 +123,5 @@
+     return builder.setCategory(Notification.CATEGORY_SERVICE)
+       .setSmallIcon(iconsResId)
++      .setOngoing(true)
+       .build()
+   }

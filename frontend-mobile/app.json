@@ -45,7 +45,9 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "ConnectMyTask uses your foreground location to verify and share your position on an assigned task while the app is open."
+          "locationWhenInUsePermission": "ConnectMyTask uses your foreground location to verify and share your position on an assigned task while the app is open.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ],
       "expo-status-bar"

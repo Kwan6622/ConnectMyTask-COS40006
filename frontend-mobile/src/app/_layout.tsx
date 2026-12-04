@@ -3,6 +3,7 @@ import { Redirect, Stack, usePathname } from "expo-router";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { colors } from "@/theme/tokens";
 import { useAuthStore } from "@/store/authStore";
+import "@/utils/backgroundLocation";
 
 export default function RootLayout(): React.ReactElement {
   const pathname = usePathname();

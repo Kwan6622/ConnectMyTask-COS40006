@@ -9,6 +9,7 @@ A React Native mobile application for task management built with Expo, TypeScrip
 - **Task Status**: Mark tasks as complete or incomplete
 - **Due Dates**: Set and track task deadlines
 - **User Authentication**: Secure login and logout functionality
+- **Android Background Location**: Opt-in provider location sharing while the app is backgrounded, with an ongoing foreground-service notification
 - **State Management**: Efficient state management with Zustand
 - **Responsive Design**: Mobile-first UI design with React Native
 
@@ -60,6 +61,22 @@ npm run android
 ```bash
 npm run ipad
 ```
+
+### Test Android background location sharing
+
+Background location requires a **native Android build**; Expo Go and the web app cannot run this app's location foreground service.
+
+1. Start the backend and configure `.env` with an API URL reachable from the device. For a physical phone, use the computer's LAN IPv4 address, for example `EXPO_PUBLIC_API_URL=http://192.168.1.20:4000/api`. For an Android emulator, use `EXPO_PUBLIC_API_URL=http://10.0.2.2:4000/api`. The phone and computer must be on the same network, and the backend port must be reachable.
+2. Connect an Android phone with USB debugging enabled (or start an emulator), then run:
+   ```bash
+   npm run android:native
+   ```
+   This builds and installs the native debug app. If you change `.env`, rebuild and reinstall so the API URL is embedded in the app. If the installed app cannot reach Metro over USB, start `npm start` in another terminal and run `adb reverse tcp:8081 tcp:8081`.
+3. Sign in as the provider assigned to an active task with funded escrow, then open **Task live tracking** and tap **Start sharing journey**.
+4. Grant location permission while using the app, then set the app's Android location permission to **Allow all the time**. Allow notifications so Android can show the ongoing location-sharing notification.
+5. Press Home (do not force-stop the app). Check the requester task map for new provider locations. The app samples GPS every five seconds and uploads after at least 20 seconds or 20 metres of movement; Android power management may affect actual background timing. Tap **Stop sharing location** in the app to end the service and remove its notification.
+
+On Windows, if CMake/Ninja fails with a filename or path longer than 260 characters, use a shorter checkout path and retry `npm run android:native`.
 
 ## 📂 Project Structure
 
@@ -155,6 +172,7 @@ EXPO_PUBLIC_API_URL=http://localhost:4000/api
 Notes:
 - Android emulator automatically maps `localhost` API host to `10.0.2.2`
 - Real device on same Wi-Fi uses Expo LAN host rewrite automatically
+- The Android background location service requires the native build installed by `npm run android:native`; Expo Go does not include this app-specific native service.
 
 ### API Configuration
 
