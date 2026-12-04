@@ -49,6 +49,7 @@ interface TaskStore {
     category: string;
     budget: number;
     maxBids?: number;
+    estimatedHours?: number;
     aiSuggestedPrice?: number;
     wardId: number;
     isApproximateLocation?: boolean;
@@ -137,8 +138,6 @@ function normalizeUser(raw: any): User | undefined {
     name: raw.name || raw.fullName || "User",
     role,
     accountType: role === "PROVIDER" ? "service_provider" : "client",
-    phone: raw.phone || undefined,
-    phoneNumber: raw.phone || undefined,
     location: raw.location || undefined,
     locationId: raw.locationId ?? null,
     cityId: raw.cityId ?? null,
@@ -183,6 +182,8 @@ function normalizeTask(raw: any): Task {
     escrowHeldAt: raw?.escrowHeldAt || undefined,
     escrowReleasedAt: raw?.escrowReleasedAt || undefined,
     cancellationReason: raw?.cancellationReason || undefined,
+    estimatedHours: raw?.estimatedHours != null ? toNumber(raw.estimatedHours) : null,
+    scheduledStartAt: raw?.scheduledStartAt || null,
     budget,
     isSuspicious: Boolean(raw?.isSuspicious),
     suspiciousReason: raw?.suspiciousReason || undefined,

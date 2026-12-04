@@ -13,6 +13,7 @@ const {
   assignProviderSchema,
   createDisputeSchema,
   cancelTaskSchema,
+  providerCancelSchema,
   disputeIdParamsSchema,
   adminReviewDisputeSchema,
   updateTaskSchema,
@@ -37,6 +38,19 @@ const completionRateLimit = createRateLimitMiddleware({
   max: 6,
   keyPrefix: 'task-completion',
 });
+
+const pin = require('./pin');
+for (const [method, suffix, action] of [
+  ['get', '', (req) => pin.status(Number(req.params.id), req.user)],
+  ['post', '', (req) => pin.issue(Number(req.params.id), req.user)],
+  ['post', '/verify', (req) => pin.verify(Number(req.params.id), req.body?.pin, req.user)],
+]) {
+  router[method](`/:id/completion-pin${suffix}`, authenticate, completionRateLimit,
+    createValidationMiddleware({ params: taskIdParamsSchema }), async (req, res, next) => {
+      res.set('Cache-Control', 'no-store');
+      try { res.json(await action(req)); } catch (error) { next(error); }
+    });
+}
 
 // POST /tasks
 router.post(
@@ -76,6 +90,16 @@ router.get(
   authenticate,
   requireRoles('PROVIDER'),
   taskController.listProviderAssignedTasks
+);
+
+// GET /tasks/provider/schedule/me: the provider's upcoming jobs, for planning their time
+router.get(
+  '/provider/schedule/me',
+  authenticate,
+  requireRoles('PROVIDER'),
+  async (req, res, next) => {
+    try { res.json(await require('./service').getProviderSchedule(req.user)); } catch (error) { next(error); }
+  }
 );
 
 // GET /tasks/suggested/me
@@ -204,6 +228,18 @@ router.post(
     body: cancelTaskSchema,
   }),
   taskController.cancelTask
+);
+
+// POST /tasks/:id/provider-cancel: the assigned provider drops the job, with a reason
+router.post(
+  '/:id/provider-cancel',
+  authenticate,
+  requireRoles('PROVIDER'),
+  completionRateLimit,
+  createValidationMiddleware({ params: taskIdParamsSchema, body: providerCancelSchema }),
+  async (req, res, next) => {
+    try { res.json(await require('./service').providerCancelTask(Number(req.params.id), req.body, req.user)); } catch (error) { next(error); }
+  }
 );
 
 // GET /tasks/:id

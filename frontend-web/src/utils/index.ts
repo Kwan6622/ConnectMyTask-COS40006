@@ -20,6 +20,12 @@ export const formatVnd = (amount: number): string => {
 };
 
 // Format date
+/** Date and time, e.g. "Dec 5, 2026, 09:30", for planned start times. */
+export const formatDateTime = (date: string | Date): string => {
+  const d = typeof date === 'string' ? new Date(date) : date;
+  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+};
+
 export const formatDate = (date: string | Date): string => {
   const d = typeof date === 'string' ? new Date(date) : date;
   return d.toLocaleDateString('en-US', {

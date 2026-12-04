@@ -113,6 +113,9 @@ class ApiService {
       status: 'PENDING' | 'IN_PROGRESS' | 'DONE'
     ) => this.api.patch(`/tasks/${id}/subtasks/${subtaskId}`, { status }),
     confirmCompletion: (id: string) => this.api.post(`/tasks/${id}/confirm-completion`),
+    pinStatus: (id: string) => this.api.get(`/tasks/${id}/completion-pin`),
+    issuePin: (id: string) => this.api.post(`/tasks/${id}/completion-pin`),
+    verifyPin: (id: string, pin: string) => this.api.post(`/tasks/${id}/completion-pin/verify`, { pin }),
     getActivity: (id: string) => this.api.get(`/tasks/${id}/activity`),
     getDisputes: (id: string) => this.api.get(`/tasks/${id}/disputes`),
     openDispute: (
@@ -124,6 +127,16 @@ class ApiService {
       }
     ) => this.api.post(`/tasks/${id}/disputes`, data),
     cancel: (id: string, reason: string) => this.api.post(`/tasks/${id}/cancel`, { reason }),
+    /** Assigned provider drops the job before work starts (reason required). */
+    providerCancel: (id: string, data: { reasonCode: string; note?: string }) =>
+      this.api.post(`/tasks/${id}/provider-cancel`, data),
+    /** Provider's upcoming jobs with planned start / end, for time planning. */
+    getProviderSchedule: () => this.api.get('/tasks/provider/schedule/me'),
+    // In-app chat between requester and assigned provider; phone numbers by consent only.
+    getMessages: (id: string) => this.api.get(`/tasks/${id}/messages`),
+    sendMessage: (id: string, body: string) => this.api.post(`/tasks/${id}/messages`, { body }),
+    getContact: (id: string) => this.api.get(`/tasks/${id}/contact`),
+    setPhoneShared: (id: string, shared: boolean) => this.api.put(`/tasks/${id}/contact`, { shared }),
     save: (id: string) => this.api.post(`/tasks/${id}/save`),
     unsave: (id: string) => this.api.delete(`/tasks/${id}/save`),
     getSavedMe: () => this.api.get('/tasks/saved/me'),

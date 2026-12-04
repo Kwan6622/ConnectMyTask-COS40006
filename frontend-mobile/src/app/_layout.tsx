@@ -4,6 +4,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { colors } from "@/theme/tokens";
 import { useAuthStore } from "@/store/authStore";
 import { useAccountLockStore } from "@/store/accountLockStore";
+import "@/utils/backgroundLocation";
 
 export default function RootLayout(): React.ReactElement {
   const pathname = usePathname();

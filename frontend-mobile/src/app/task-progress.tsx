@@ -1,3 +1,6 @@
+import { CompletionPin } from '@/components/CompletionPin';
+import { TaskChat } from '@/components/TaskChat';
+import { ProviderCancel } from '@/components/ProviderCancel';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Image, Pressable, StyleSheet, Text, View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
@@ -242,7 +245,16 @@ export default function TaskProgressPage(): React.ReactElement {
       setProgressPercent("");
       setProofImages([]);
       setMarkAsCompleted(false);
-      Alert.alert("Progress updated", "The task timeline has been refreshed from the shared backend.");
+      if (!markAsCompleted) {
+        Alert.alert("Progress updated", "The task timeline has been refreshed from the shared backend.");
+      } else if (String(useTaskStore.getState().currentTask?.status) === "PAID") {
+        Alert.alert("Task completed", "Completed with the requester's PIN. Your payment has been released.");
+      } else {
+        Alert.alert(
+          "Marked as completed",
+          "Ask the requester for the completion PIN. If they do not respond within 24 hours, you are paid automatically."
+        );
+      }
     } catch (error: any) {
       const message = error?.response?.data?.message || error?.message || "Failed to update progress.";
       Alert.alert("Update failed", message);
@@ -385,6 +397,20 @@ export default function TaskProgressPage(): React.ReactElement {
         </View>
       </Card>
 
+      {selectedTaskId && currentTask && String(currentTask.id) === selectedTaskId && (isOwner || isAssignedProvider) && ['IN_PROGRESS', 'PENDING_CONFIRMATION'].includes(String(currentTask.status)) ? (
+        <CompletionPin
+          taskId={selectedTaskId}
+          requester={isOwner}
+          awaitingConfirmation={currentTask.status === 'PENDING_CONFIRMATION'}
+          onCompleted={() => { void fetchTaskProgress(selectedTaskId); }}
+        />
+      ) : null}
+      {selectedTaskId && currentTask && String(currentTask.id) === selectedTaskId && isAssignedProvider && currentTask.status === 'ASSIGNED' && taskProgressUpdates.length === 0 ? (
+        <ProviderCancel taskId={selectedTaskId} onCancelled={() => router.replace('/provider-dashboard')} />
+      ) : null}
+      {selectedTaskId && currentTask && String(currentTask.id) === selectedTaskId && currentTask.assignedProviderId && (isOwner || isAssignedProvider) ? (
+        <TaskChat taskId={selectedTaskId} />
+      ) : null}
       {selectedTaskId && currentTask && String(currentTask.id) === selectedTaskId ? (
         <>
           <Card>
@@ -395,6 +421,11 @@ export default function TaskProgressPage(): React.ReactElement {
                 <Text style={styles.currentTaskBody}>Original budget: {formatCurrency(Number(currentTask.budget || 0))}</Text>
                 {currentTask.escrowAmount != null ? <Text style={styles.currentTaskBody}>Agreed price: {formatCurrency(Number(currentTask.escrowAmount))}</Text> : null}
                 <Text>{currentTask.escrowStatus === 'HELD' ? 'Escrow FUNDED' : 'Awaiting requester deposit'}</Text>
+                {currentTask.scheduledStartAt ? (
+                  <Text style={styles.currentTaskBody}>
+                    Planned start: {new Date(currentTask.scheduledStartAt).toLocaleString()}{currentTask.estimatedHours ? ` · about ${currentTask.estimatedHours} h` : ''}
+                  </Text>
+                ) : null}
               </View>
               <View style={[styles.summaryBadge, variantColors(getStatusVariant(currentTask.status))]}>
                 <Text style={[styles.summaryBadgeText, { color: variantColors(getStatusVariant(currentTask.status)).color }]}>{formatTaskStatusLabel(currentTask.status)}</Text>

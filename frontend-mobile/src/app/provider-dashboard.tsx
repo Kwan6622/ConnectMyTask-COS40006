@@ -2,6 +2,7 @@ import React, { useEffect, useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { MarketplaceShell } from "@/components/MarketplaceShell";
+import { ProviderSchedule } from "@/components/ProviderSchedule";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { useAuthStore } from "@/store/authStore";
@@ -58,6 +59,8 @@ export default function ProviderDashboardScreen(): React.ReactElement {
           <Stat label="Awaiting Payment" value={String(stats.awaitingPayment)} />
         </View>
       </Card>
+
+      <ProviderSchedule />
 
       <Card>
         <View style={styles.actionRow}>

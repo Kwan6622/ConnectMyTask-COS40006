@@ -22,6 +22,7 @@ const platformRoutes = require('./modules/platform/routes');
 const supportRoutes = require('./modules/support/routes');
 const geocodingRoutes = require('./modules/geocoding/routes');
 const locationRoutes = require('./modules/locations/routes');
+const taskMessageRoutes = require('./modules/messages/routes');
 
 const app = express();
 
@@ -43,6 +44,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/locations', locationRoutes);
 app.use('/api/tasks', geocodingRoutes);
+app.use('/api/tasks', taskMessageRoutes); // task chat + phone sharing
 app.use('/api/tasks', taskRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/payments', paymentRoutes);

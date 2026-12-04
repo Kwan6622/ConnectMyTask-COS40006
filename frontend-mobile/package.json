@@ -19,7 +19,8 @@
     "test:ci": "jest --ci --passWithNoTests",
     "lint": "eslint . --ext .ts,.tsx",
     "type-check": "tsc --noEmit",
-    "prebuild": "expo prebuild --clean"
+    "prebuild": "expo prebuild --clean",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "~2.2.0",
@@ -32,6 +33,7 @@
     "expo-router": "~58.0.33",
     "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~58.0.5",
+    "expo-task-manager": "~58.0.15",
     "nativewind": "^2.0.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -55,6 +57,7 @@
     "eslint-config-prettier": "^9.0.0",
     "jest": "~30.5.2",
     "jest-expo": "~58.0.16",
+    "patch-package": "^8.0.1",
     "prettier": "^3.0.0",
     "tailwindcss": "^3.3.0",
     "typescript": "^6.0.3"

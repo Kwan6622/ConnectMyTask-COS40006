@@ -110,6 +110,10 @@ export interface Task {
   escrowHeldAt?: string;
   escrowReleasedAt?: string;
   cancellationReason?: string;
+  /** Expected length of the job in hours (requester's estimate or category default). */
+  estimatedHours?: number | null;
+  /** Planned start, copied from the accepted bid. */
+  scheduledStartAt?: string | null;
   latitude?: number;
   longitude?: number;
   budget?: number;
@@ -182,6 +186,9 @@ export interface Bid {
   message?: string;
   estimatedTime?: string;
   estimatedCompletionTime?: string;
+  /** When the provider plans to start, and how long they expect the job to take. */
+  proposedStartAt?: string | null;
+  estimatedHours?: number | null;
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'WITHDRAWN';
   provider?: User;
   task?: Task;

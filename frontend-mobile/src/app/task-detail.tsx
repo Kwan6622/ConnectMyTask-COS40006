@@ -11,6 +11,7 @@ import { api } from "@/services/api";
 import { useAuthStore } from "@/store/authStore";
 import { useTaskStore } from "@/store/taskStore";
 import { Bid } from "@/types";
+import { ProviderSchedule } from "@/components/ProviderSchedule";
 import { colors, radius } from "@/theme/tokens";
 import {
   formatCategoryLabel,
@@ -53,6 +54,11 @@ export default function TaskDetailScreen(): React.ReactElement {
   const [isCreatingPayment, setIsCreatingPayment] = useState(false);
   const [bidAmount, setBidAmount] = useState("");
   const [bidMessage, setBidMessage] = useState("");
+  // Time planning: start date / time and hours of work (default: tomorrow 09:00).
+  const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
+  const [bidStartDate, setBidStartDate] = useState(`${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`);
+  const [bidStartTime, setBidStartTime] = useState("09:00");
+  const [bidHours, setBidHours] = useState("");
 
   useEffect(() => {
     if (!taskId) return;
@@ -147,11 +153,24 @@ export default function TaskDetailScreen(): React.ReactElement {
       return;
     }
 
+    const start = new Date(`${bidStartDate.trim()}T${bidStartTime.trim()}:00`);
+    if (Number.isNaN(start.getTime())) {
+      Alert.alert("Start time", "Enter the start as date YYYY-MM-DD and time HH:MM.");
+      return;
+    }
+    const hours = Number(bidHours || currentTask?.estimatedHours || 0);
+    if (!hours || hours < 0.5 || hours > 72) {
+      Alert.alert("Hours of work", "Enter how many hours the job will take (0.5 to 72).");
+      return;
+    }
+
     setIsSubmittingBid(true);
     try {
       await api.bids.create(taskId, {
         amount: parsedAmount,
         message: bidMessage.trim() || undefined,
+        proposedStartAt: start.toISOString(),
+        estimatedHours: hours,
       });
       setBidAmount("");
       setBidMessage("");
@@ -406,6 +425,17 @@ export default function TaskDetailScreen(): React.ReactElement {
                   setBidAmount(digits.replace(/\B(?=(\d{3})+(?!\d))/g, ","));
                 }}
               />
+              <Input label="Start date (YYYY-MM-DD)" value={bidStartDate} onChangeText={setBidStartDate} />
+              <Input label="Start time (HH:MM, 24h)" value={bidStartTime} onChangeText={setBidStartTime} />
+              <Input
+                label="Hours of work"
+                placeholder={currentTask?.estimatedHours ? String(currentTask.estimatedHours) : "2"}
+                value={bidHours}
+                onChangeText={(value) => setBidHours(value.replace(/[^0-9.]/g, ""))}
+                keyboardType="decimal-pad"
+                helperText="Start and end must fit before the deadline and not overlap a job you already have (travel time is added)."
+              />
+              <ProviderSchedule compact />
               <Input
                 label="Message (optional)"
                 placeholder="Write a short proposal"
@@ -445,6 +475,11 @@ export default function TaskDetailScreen(): React.ReactElement {
                     <Text style={styles.bidMeta}>
                       Rating: {Number(bid.provider?.rating || 0).toFixed(1)} ({bid.provider?.ratingCount || 0}) · Completed: {bid.provider?.completedTasks || 0} · Expertise: {bid.provider?.expertiseMatch ? "Yes" : "Not listed"}
                     </Text>
+                    {bid.proposedStartAt ? (
+                      <Text style={styles.bidMeta}>
+                        Starts {new Date(bid.proposedStartAt).toLocaleString()}{bid.estimatedHours ? ` · about ${bid.estimatedHours} h` : ""}
+                      </Text>
+                    ) : null}
                     {bid.message ? <Text style={styles.bidMessage}>{bid.message}</Text> : null}
                     {canAssignProvider ? (
                       <View style={styles.assignWrap}>

@@ -164,6 +164,9 @@ class ApiService {
       }
     ) => apiClient.post(`/tasks/${id}/progress`, data),
     confirmCompletion: (id: string | number) => apiClient.post(`/tasks/${id}/confirm-completion`),
+    pinStatus: (id: string) => apiClient.get(`/tasks/${id}/completion-pin`),
+    issuePin: (id: string) => apiClient.post(`/tasks/${id}/completion-pin`),
+    verifyPin: (id: string, pin: string) => apiClient.post(`/tasks/${id}/completion-pin/verify`, { pin }),
     openDispute: (
       id: string | number,
       data: {
@@ -173,6 +176,16 @@ class ApiService {
       }
     ) => apiClient.post(`/tasks/${id}/disputes`, data),
     cancel: (id: string | number, reason: string) => apiClient.post(`/tasks/${id}/cancel`, { reason }),
+    /** Assigned provider drops the job before work starts (reason required). */
+    providerCancel: (id: string | number, data: { reasonCode: string; note?: string }) =>
+      apiClient.post(`/tasks/${id}/provider-cancel`, data),
+    /** Provider's upcoming jobs with planned start / end, for time planning. */
+    getProviderSchedule: () => apiClient.get("/tasks/provider/schedule/me"),
+    // In-app chat between requester and assigned provider; phone numbers by consent only.
+    getMessages: (id: string | number) => apiClient.get(`/tasks/${id}/messages`),
+    sendMessage: (id: string | number, body: string) => apiClient.post(`/tasks/${id}/messages`, { body }),
+    getContact: (id: string | number) => apiClient.get(`/tasks/${id}/contact`),
+    setPhoneShared: (id: string | number, shared: boolean) => apiClient.put(`/tasks/${id}/contact`, { shared }),
     save: (id: string | number) => apiClient.post(`/tasks/${id}/save`),
     unsave: (id: string | number) => apiClient.delete(`/tasks/${id}/save`),
     getSavedMe: () => apiClient.get("/tasks/saved/me"),

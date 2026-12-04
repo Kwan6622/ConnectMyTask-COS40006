@@ -519,9 +519,6 @@ export const Header: React.FC = () => {
                 <p className="text-sm text-gray-700">
                   <span className="font-semibold">Email:</span> {selectedNotification.sender?.email || 'Not available'}
                 </p>
-                <p className="text-sm text-gray-700">
-                  <span className="font-semibold">Phone:</span> {selectedNotification.sender?.phone || 'Not available'}
-                </p>
                 {selectedNotification.sender?.skills && (
                   <p className="text-sm text-gray-700">
                     <span className="font-semibold">Skills:</span> {selectedNotification.sender.skills}

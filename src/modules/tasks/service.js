@@ -8,12 +8,33 @@ const { verifyAddress } = require('../geocoding/service');
 const { getWard, resolveWard, formatWardLocation } = require('../../shared/administrativeUnits');
 const nearby = require('./nearby');
 const expiry = require('./expiry');
+const schedule = require('./schedule');
+const warnings = require('../users/warnings');
 
 const GLOBAL_MAX_BIDS = 100;
 // Statuses that appear when browsing tasks (open for bids).
 const BROWSABLE_STATUSES = ['OPEN', 'BIDDING'];
 const DEFAULT_MAX_BIDS = 30;
 const BIDDING_WINDOW_HOURS = 24;
+/** Hours after the provider reports the job done before payment is released without the requester. */
+const AUTO_RELEASE_HOURS = 24;
+/**
+ * Why a provider may drop an assigned job. The first three are the requester's side
+ * (the provider is not penalised); the rest are the provider's own.
+ */
+const PROVIDER_CANCEL_REASONS = Object.freeze({
+  REQUESTER_UNREACHABLE: { label: 'Requester cannot be reached', providerFault: false },
+  SCOPE_CHANGED: { label: 'The job is different from the description', providerFault: false },
+  UNSAFE_SITE: { label: 'The site is unsafe', providerFault: false },
+  PERSONAL_EMERGENCY: { label: 'Personal emergency', providerFault: true },
+  SCHEDULE_CONFLICT: { label: 'Schedule conflict', providerFault: true },
+  OTHER: { label: 'Other reason', providerFault: true },
+});
+/** A provider-fault cancellation this close to the planned start (or the deadline) costs a warning. */
+const LATE_CANCEL_HOURS = 24;
+/** The third provider-fault cancellation within this many days costs a warning even when early. */
+const CANCEL_WINDOW_DAYS = 30;
+const CANCEL_FREE_LIMIT = 2;
 let autoAssignRunning = false;
 let lastAutoAssignRunAt = 0;
 const TASK_PRIORITY_ORDER = {
@@ -399,7 +420,11 @@ async function autoAssignExpiredBiddingTasks() {
 
   for (let i = 0; i < expiredTasks.length; i += 4) {
     const results = await Promise.allSettled(expiredTasks.slice(i, i + 4).map(async (task) => {
-      const bestBid = pickBestBidWithTrust(task.bids, trustMap);
+      const freeBids = [];
+      for (const bid of task.bids) {
+        if (!(await schedule.conflictsForAssignment(task, bid)).length) freeBids.push(bid);
+      }
+      const bestBid = pickBestBidWithTrust(freeBids, trustMap);
       if (!bestBid) return;
 
       const acceptedBid = await taskRepository.autoAssignProviderFromBid(task.id, bestBid.id);
@@ -480,6 +505,7 @@ async function getPublicTaskById(id) {
 
 async function getTaskForViewer(id, viewer) {
   await expiry.runExpiry(logActivity);
+  await runAutoRelease();
   const task = await getTaskById(id);
   assertCanSeeTask(task, viewer);
   return toPublicTask(task, viewer);
@@ -595,6 +621,7 @@ async function createTask(payload, currentUser) {
     siteLongitude: verifiedAddress.longitude,
     imageUrls: payload.imageUrls || [],
     dueDate,
+    estimatedHours: schedule.normalizeHours(payload.estimatedHours) ?? schedule.defaultHours(payload.category),
     createdById: currentUser.id,
     status: 'OPEN',
     isSuspicious: risk.isSuspicious,
@@ -677,6 +704,7 @@ async function updateTaskStatus(id, status, currentUser) {
     if (!(task.status === 'ASSIGNED' && status === 'IN_PROGRESS')) {
       throw Object.assign(new Error('Invalid provider status transition'), { statusCode: 409 });
     }
+    await schedule.assertNotWorkingElsewhere(currentUser.id, id);
     const updatedTask = await taskRepository.updateTaskStatus(id, status);
     await logActivity(id, currentUser.id, 'STATUS_CHANGED', `Provider changed status to ${status}.`, {
       from: task.status,
@@ -719,7 +747,7 @@ async function updateTask(id, payload, currentUser) {
 
   validateImageUrls(payload.imageUrls);
 
-  const editable = ['title', 'description', 'category', 'budget', 'wardId', 'siteAddress', 'siteLatitude', 'siteLongitude', 'addressDetail', 'dueDate', 'deadline', 'maxBids', 'imageUrls'];
+  const editable = ['title', 'description', 'category', 'budget', 'wardId', 'siteAddress', 'siteLatitude', 'siteLongitude', 'addressDetail', 'dueDate', 'deadline', 'maxBids', 'imageUrls', 'estimatedHours'];
   if (Object.keys(payload).some(key => !editable.includes(key))) throw Object.assign(new Error('Protected task fields cannot be edited'), { statusCode: 400 });
   if (!['OPEN', 'BIDDING'].includes(task.status)) throw Object.assign(new Error('Assigned task terms cannot be edited'), { statusCode: 409 });
   const updatePayload = { ...payload };
@@ -744,12 +772,17 @@ async function updateTask(id, payload, currentUser) {
   }
   if (Object.prototype.hasOwnProperty.call(payload, 'dueDate') || Object.prototype.hasOwnProperty.call(payload, 'deadline')) {
     updatePayload.dueDate = parseDueDate(payload.dueDate || payload.deadline);
+    // A new deadline restarts the "assign before it passes" reminders.
+    updatePayload.assignReminderStage = 0;
   }
   if (Object.prototype.hasOwnProperty.call(updatePayload, 'deadline')) {
     delete updatePayload.deadline;
   }
   if (Object.prototype.hasOwnProperty.call(updatePayload, 'maxBids')) {
     updatePayload.maxBids = parseMaxBids(updatePayload.maxBids);
+  }
+  if (Object.prototype.hasOwnProperty.call(updatePayload, 'estimatedHours')) {
+    updatePayload.estimatedHours = schedule.normalizeHours(updatePayload.estimatedHours);
   }
 
   const nextCategory = Object.prototype.hasOwnProperty.call(updatePayload, 'category')
@@ -819,6 +852,15 @@ async function assignProvider(taskId, bidId, currentUser) {
     throw err;
   }
 
+  const chosenBid = await require('../bids/repository').findBidById(Number(bidId));
+  const clashes = chosenBid ? await schedule.conflictsForAssignment(task, chosenBid) : [];
+  if (clashes.length) {
+    throw Object.assign(
+      new Error(`This provider has since taken another job at that time ("${clashes[0].title}"). Choose another bid or ask them for a new time.`),
+      { statusCode: 409, code: 'SCHEDULE_CONFLICT', conflicts: clashes }
+    );
+  }
+
   const acceptedBid = await taskRepository.assignProviderFromBid(taskId, bidId);
 
   await notificationRepository.createNotification({
@@ -852,6 +894,7 @@ async function listRequesterTasks(userId, currentUser) {
     throw err;
   }
   await expiry.runExpiry(logActivity);
+  await runAutoRelease();
   const tasks = await taskRepository.listTasksByRequester(userId);
   return hydrateTaskListWithOverdue(tasks);
 }
@@ -864,6 +907,7 @@ async function listAssignedTasks(userId, currentUser) {
     throw err;
   }
   assertProviderRole(currentUser);
+  await runAutoRelease();
   const tasks = await taskRepository.listAssignedTasksForProvider(userId);
   const hydratedTasks = await hydrateTaskListWithOverdue(tasks);
   return hydratedTasks.map((task) => task.escrowStatus === 'HELD' ? task : toPublicTask(task));
@@ -978,6 +1022,7 @@ async function updateTaskSubtaskStatus(taskId, subtaskId, payload, currentUser) 
     err.statusCode = 400;
     throw err;
   }
+  if (task.status === 'ASSIGNED') await schedule.assertNotWorkingElsewhere(currentUser.id, taskId);
 
   const existingSubtask = await taskRepository.getSubtaskById(taskId, subtaskId);
   if (!existingSubtask) {
@@ -1084,6 +1129,7 @@ async function createTaskProgressUpdate(taskId, payload, currentUser) {
     err.statusCode = 400;
     throw err;
   }
+  if (task.status === 'ASSIGNED') await schedule.assertNotWorkingElsewhere(currentUser.id, taskId);
 
   const markAsCompleted = Boolean(payload.markAsCompleted);
   if (markAsCompleted && payload.progressPercent !== 100) {
@@ -1091,6 +1137,9 @@ async function createTaskProgressUpdate(taskId, payload, currentUser) {
     err.statusCode = 400;
     throw err;
   }
+  // Checked last: it uses up the PIN, so a rejected request must not reach it.
+  // A PIN handed over on site before the report means the requester already confirmed.
+  const pinConfirmed = markAsCompleted ? await require('./pin').consumeIfVerified(task) : false;
 
   const progressUpdate = await taskRepository.createTaskProgressUpdate({
     taskId,
@@ -1134,7 +1183,9 @@ async function createTaskProgressUpdate(taskId, payload, currentUser) {
       recipientId: task.createdById,
       senderId: currentUser.id,
       taskId,
-      message: `Provider ${currentUser.name || currentUser.email} marked "${task.title}" as completed and is waiting for your confirmation.`,
+      message: pinConfirmed
+        ? `Provider ${currentUser.name || currentUser.email} completed "${task.title}" with your PIN. Payment is being released.`
+        : `Provider ${currentUser.name || currentUser.email} marked "${task.title}" as completed. Give them your completion PIN or confirm in the app. If you do nothing within ${AUTO_RELEASE_HOURS} hours and open no dispute, payment is released automatically.`,
     });
   } else {
     await notificationRepository.createNotification({
@@ -1143,6 +1194,15 @@ async function createTaskProgressUpdate(taskId, payload, currentUser) {
       taskId,
       message: `Provider ${currentUser.name || currentUser.email} posted a new progress update for "${task.title}".`,
     });
+  }
+
+  if (pinConfirmed) {
+    const settlement = await finalizeCompletion(taskId, {
+      actorId: currentUser.id,
+      action: 'COMPLETION_CONFIRMED_BY_PIN',
+      message: "Provider reported 100% with the requester's verified completion PIN; completion confirmed.",
+    });
+    return { ...settlement, task: settlement.task, progressUpdate, autoCompletedSubtasks, completedWithPin: true };
   }
 
   const updatedTask = await getTaskById(taskId);
@@ -1155,11 +1215,25 @@ async function createTaskProgressUpdate(taskId, payload, currentUser) {
 
 async function confirmTaskCompletion(taskId, currentUser) {
   assertRequesterRole(currentUser);
+  const task = await getTaskById(taskId);
+  if (task.createdById !== currentUser.id) {
+    throw Object.assign(new Error('You can only confirm completion for your own tasks'), { statusCode: 403 });
+  }
+  return finalizeCompletion(taskId, {
+    actorId: currentUser.id,
+    action: 'COMPLETION_CONFIRMED',
+    message: 'Requester confirmed provider completion.',
+  });
+}
+
+/**
+ * Close a task the provider reported done and pay the provider. Confirmation comes
+ * from the requester's button, the requester's PIN entered on site, or the
+ * 24-hour auto release. Escrow is released on the requester's behalf.
+ */
+async function finalizeCompletion(taskId, { actorId, action, message }) {
   const confirmationTask = await require('../../database/taskTransaction').withTaskLock(taskId, async () => {
     const task = await getTaskById(taskId);
-    if (task.createdById !== currentUser.id) {
-      throw Object.assign(new Error('You can only confirm completion for your own tasks'), { statusCode: 403 });
-    }
     if (task.status === 'PAID' && task.escrowStatus === 'RELEASED') return task;
     if (!['PENDING_CONFIRMATION', 'COMPLETED'].includes(task.status)) {
       throw Object.assign(new Error('Task must be pending confirmation before requester confirmation'), { statusCode: 400 });
@@ -1173,9 +1247,7 @@ async function confirmTaskCompletion(taskId, currentUser) {
     }
     if (task.status !== 'COMPLETED') {
       await taskRepository.updateTask(taskId, { status: 'COMPLETED' });
-      await logActivity(taskId, currentUser.id, 'COMPLETION_CONFIRMED', 'Requester confirmed provider completion.', {
-        previousStatus: task.status,
-      });
+      await logActivity(taskId, actorId, action, message, { previousStatus: task.status });
     }
     return task;
   });
@@ -1186,8 +1258,8 @@ async function confirmTaskCompletion(taskId, currentUser) {
   // Confirmation/audit commits separately so a failed settlement stays retryable.
   let releaseResult;
   try {
-    releaseResult = await paymentService.releaseEscrowForTask(taskId, currentUser, {
-      reason: 'Auto release after requester confirmation',
+    releaseResult = await paymentService.releaseEscrowForTask(taskId, { id: confirmationTask.createdById, role: 'REQUESTER' }, {
+      reason: `Auto release after ${action.toLowerCase().split('_').join(' ')}`,
     });
   } catch (_error) {
     return {
@@ -1205,6 +1277,38 @@ async function confirmTaskCompletion(taskId, currentUser) {
     releaseTransaction: releaseResult.transaction,
     settlementMode: releaseResult.settlementMode,
   };
+}
+
+/**
+ * Pay providers whose requester neither handed over the PIN, confirmed, nor opened
+ * a dispute within AUTO_RELEASE_HOURS of the provider reporting the job done.
+ */
+async function autoReleaseUnconfirmedTasks(now = new Date()) {
+  const cutoff = new Date(now.getTime() - AUTO_RELEASE_HOURS * 60 * 60 * 1000);
+  const due = await taskRepository.listTasksDueForAutoRelease(cutoff);
+  let released = 0;
+  for (const task of due) {
+    try {
+      const result = await finalizeCompletion(task.id, {
+        actorId: null,
+        action: 'COMPLETION_AUTO_CONFIRMED',
+        message: `No PIN, confirmation or dispute from the requester within ${AUTO_RELEASE_HOURS} hours of completion; payment released automatically.`,
+      });
+      if (!result.settlementPending) released += 1;
+    } catch {
+      // A dispute or status change in the meantime: leave the task alone.
+    }
+  }
+  return released;
+}
+
+// One run at a time; callers await the run already in progress.
+let autoReleaseRunning = null;
+function runAutoRelease() {
+  if (!autoReleaseRunning) {
+    autoReleaseRunning = autoReleaseUnconfirmedTasks().catch(() => 0).finally(() => { autoReleaseRunning = null; });
+  }
+  return autoReleaseRunning;
 }
 
 async function getTaskActivity(taskId, currentUser) {
@@ -1418,12 +1522,119 @@ async function cancelTask(taskId, reason, currentUser) {
   };
 }
 
+/**
+ * The assigned provider drops the job before work starts. A reason is required.
+ * - Only while ASSIGNED with no progress posted; after that, a dispute is the way out.
+ * - The requester's deposit (if any) is refunded and the task goes back on the market:
+ *   the other bids are reopened (BIDDING) or, with none, the task is OPEN again.
+ * - Penalty: none when the reason is on the requester's side. Otherwise one warning
+ *   when cancelling within 24 hours of the planned start (or the deadline), or for the
+ *   third cancellation in 30 days.
+ */
+async function providerCancelTask(taskId, payload, currentUser) {
+  assertProviderRole(currentUser);
+  const reasonInfo = PROVIDER_CANCEL_REASONS[payload.reasonCode];
+  if (!reasonInfo) throw Object.assign(new Error('Choose a cancellation reason'), { statusCode: 400 });
+  const note = String(payload.note || '').trim();
+  if (payload.reasonCode === 'OTHER' && note.length < 10) {
+    throw Object.assign(new Error('Please explain the reason in at least 10 characters'), { statusCode: 400 });
+  }
+  const reasonText = note ? `${reasonInfo.label}: ${note}` : reasonInfo.label;
+
+  return require('../../database/taskTransaction').withTaskLock(taskId, async () => {
+    const task = await getTaskById(taskId);
+    if (task.assignedProviderId !== currentUser.id) {
+      throw Object.assign(new Error('Only the assigned provider can cancel this job'), { statusCode: 403 });
+    }
+    if (task.status !== 'ASSIGNED' || (await taskRepository.countProgressUpdatesForTask(taskId)) > 0) {
+      throw Object.assign(
+        new Error('Work has already started. Open a dispute so an admin can settle the payment fairly.'),
+        { statusCode: 409, code: 'WORK_STARTED' }
+      );
+    }
+
+    const now = new Date();
+    if (['HELD', 'FROZEN'].includes(task.escrowStatus)) {
+      // Refunds are made in the requester's name: the money goes back to them.
+      await paymentService.refundEscrowForTask(taskId, { id: task.createdById, role: 'REQUESTER' }, {
+        reason: `Provider cancelled: ${reasonText}`,
+        keepTaskOpen: true,
+      });
+    }
+    const reopened = await taskRepository.reopenTaskAfterProviderCancel(taskId, currentUser.id, `Provider cancelled: ${reasonText}`);
+    if (!reopened) throw Object.assign(new Error('Task changed while cancelling; refresh and try again'), { statusCode: 409 });
+    await trackingService.revokeTaskVerification(taskId, 'PROVIDER_CANCELLED');
+
+    // Penalty check: counted before this cancellation is logged.
+    const startAt = task.scheduledStartAt || task.dueDate;
+    const hoursLeft = startAt ? (new Date(startAt).getTime() - now.getTime()) / 3600000 : Infinity;
+    const isLate = hoursLeft < LATE_CANCEL_HOURS;
+    const since = new Date(now.getTime() - CANCEL_WINDOW_DAYS * 24 * 3600000);
+    const earlierCancels = await taskRepository.countProviderCancellations(currentUser.id, since);
+    const tooFrequent = earlierCancels + 1 > CANCEL_FREE_LIMIT;
+    const penalised = reasonInfo.providerFault && (isLate || tooFrequent);
+    let warning = null;
+    if (penalised) {
+      warning = await warnings.changeWarnings(currentUser.id, {
+        change: 1,
+        reason: isLate
+          ? `Cancelled "${task.title}" less than ${LATE_CANCEL_HOURS} hours before the start`
+          : `Cancelled ${earlierCancels + 1} jobs in ${CANCEL_WINDOW_DAYS} days`,
+        taskId,
+        now,
+      });
+    }
+
+    await logActivity(taskId, currentUser.id, 'PROVIDER_CANCELLED', `Provider cancelled the job. Reason: ${reasonText}.`, {
+      reasonCode: payload.reasonCode,
+      note: note || null,
+      refunded: ['HELD', 'FROZEN'].includes(task.escrowStatus),
+      late: isLate,
+      penalised,
+      reopenedAs: reopened.status,
+    });
+    await notificationRepository.createNotification({
+      recipientId: task.createdById,
+      senderId: currentUser.id,
+      taskId,
+      message: `The provider cancelled "${task.title}" (${reasonText}).`
+        + (['HELD', 'FROZEN'].includes(task.escrowStatus) ? ' Your deposit has been refunded.' : '')
+        + (reopened.status === 'BIDDING' ? ' The other bids are open again: choose a new provider.' : ' The task is open for new bids.'),
+    });
+
+    return {
+      success: true,
+      task: reopened,
+      penalised,
+      warningCount: warning?.user?.warningCount ?? null,
+      message: penalised
+        ? 'Job cancelled. You received a warning for cancelling late or too often.'
+        : 'Job cancelled without a penalty.',
+    };
+  });
+}
+
+/** The provider's upcoming jobs, in start order, for planning their time. */
+async function getProviderSchedule(currentUser) {
+  assertProviderRole(currentUser);
+  return schedule.getProviderSchedule(currentUser.id);
+}
+
 async function listAllDisputesForAdmin(currentUser) {
   assertAdminRole(currentUser);
   return taskRepository.listAllDisputes();
 }
 
+/** Deadline reminders and expiry, for the server timer (also runs when lists load). */
+function runExpiryJob() {
+  return expiry.runExpiry(logActivity);
+}
+
 module.exports = {
+  runExpiryJob,
+  PROVIDER_CANCEL_REASONS,
+  providerCancelTask,
+  getProviderSchedule,
   getRepostSuggestions,
   repostTask,
   deleteTaskPermanently,
@@ -1445,6 +1656,10 @@ module.exports = {
   updateTaskSubtaskStatus,
   createTaskProgressUpdate,
   confirmTaskCompletion,
+  finalizeCompletion,
+  autoReleaseUnconfirmedTasks,
+  runAutoRelease,
+  AUTO_RELEASE_HOURS,
   getTaskActivity,
   openTaskDispute,
   listTaskDisputes,

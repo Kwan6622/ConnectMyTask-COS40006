@@ -7,6 +7,11 @@ function mock(path, exports) {
 }
 let state, session, creates, failRelease, failRefund, event;
 let expires;
+// Whether the requester handed over the completion PIN on site before the 100% report.
+let pinVerified = false;
+mock('../tasks/pin', { consumeIfVerified: async () => {
+  const used = pinVerified; pinVerified = false; return used;
+} });
 const mockEnv = { STRIPE_SECRET_KEY: 'mock-only', STRIPE_WEBHOOK_SECRET: 'mock-only', STRIPE_CURRENCY: 'vnd' };
 let queue = Promise.resolve();
 const copy = value => structuredClone(value);
@@ -23,7 +28,8 @@ const db = {
   },
   task: {
     findUnique: async () => copy(state.task),
-    findFirst: async () => copy(state.task),
+    // Single task in memory: "another task in progress" lookups (id: { not }) find nothing.
+    findFirst: async ({ where } = {}) => (where?.id?.not != null ? null : copy(state.task)),
     update: async ({ data }) => Object.assign(state.task, data),
   },
   paymentTransaction: {
@@ -326,4 +332,31 @@ test('public task response exposes the ward but not trusted site coordinates', a
   assert.equal(publicTask.siteAddress, undefined);
   assert.equal(publicTask.siteLatitude, undefined);
   assert.equal(publicTask.siteLongitude, undefined);
+});
+
+// PIN cryptography/attempts are exercised independently in tasks/pin.test.js.
+test('without a PIN the 100% report waits for the requester; status shortcuts stay blocked', async () => {
+  reset(); await fund(); verify();
+  await assert.rejects(tasks.updateTaskStatus(1, 'PENDING_CONFIRMATION', provider), { statusCode: 409 });
+  await tasks.createTaskProgressUpdate(1, { progressPercent: 100, markAsCompleted: true }, provider);
+  assert.equal(state.task.status, 'PENDING_CONFIRMATION');
+  assert.equal(state.task.escrowStatus, 'HELD');
+});
+test('a PIN handed over on site turns the 100% report into confirmation and pays the provider', async () => {
+  reset(); await fund(); verify(); pinVerified = true;
+  const result = await tasks.createTaskProgressUpdate(1, { progressPercent: 100, markAsCompleted: true }, provider);
+  assert.equal(result.completedWithPin, true);
+  assert.equal(state.task.status, 'PAID');
+  assert.equal(state.task.escrowStatus, 'RELEASED');
+  assert.equal(state.logs.filter(l => l.action === 'COMPLETION_CONFIRMED_BY_PIN').length, 1);
+  assert.equal(state.payments.filter(p => p.type === 'ESCROW_RELEASE').length, 1);
+});
+test('finalizeCompletion (PIN after the report, or 24h auto release) settles exactly once', async () => {
+  reset(); await fund(); verify();
+  await tasks.createTaskProgressUpdate(1, { progressPercent: 100, markAsCompleted: true }, provider);
+  const auto = { actorId: null, action: 'COMPLETION_AUTO_CONFIRMED', message: 'auto' };
+  await Promise.all([tasks.finalizeCompletion(1, auto), tasks.finalizeCompletion(1, auto)]);
+  assert.equal(state.task.status, 'PAID');
+  assert.equal(state.payments.filter(p => p.type === 'ESCROW_RELEASE').length, 1);
+  assert.equal(state.logs.filter(l => l.action === 'COMPLETION_AUTO_CONFIRMED').length, 1);
 });

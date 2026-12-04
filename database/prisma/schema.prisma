@@ -63,6 +63,8 @@ model User {
   platformFeeAudits     PlatformFeeAudit[]         @relation("PlatformFeeChangedBy")
   warnings              UserWarning[]              @relation("WarningUser")
   warningsIssued        UserWarning[]              @relation("WarningIssuer")
+  taskMessagesSent      TaskMessage[]              @relation("TaskMessageSender")
+  taskContactShares     TaskContactShare[]
 
   locationRef Location? @relation("UserLocation", fields: [locationId], references: [id], onDelete: SetNull)
 
@@ -110,51 +112,60 @@ model ProviderCertificate {
 }
 
 model Task {
-  id                    Int               @id @default(autoincrement())
+  completionPin         TaskCompletionPin?
+  id                    Int                @id @default(autoincrement())
   title                 String
   description           String
   category              String
   budget                Float
-  maxBids               Int               @default(30)
-  isSuspicious          Boolean           @default(false)
+  maxBids               Int                @default(30)
+  isSuspicious          Boolean            @default(false)
   suspiciousReason      String?
   riskLevel             String?
-  urgency               TaskUrgency       @default(NORMAL)
+  urgency               TaskUrgency        @default(NORMAL)
   riskAssessment        Json?
   location              String
   locationId            Int?
   siteAddress           String?
   siteLatitude          Float?
   siteLongitude         Float?
-  siteVersion           Int               @default(1)
+  siteVersion           Int                @default(1)
   /// The site address is a nearby findable address; the real one is the requester's profile address.
-  isApproximateLocation Boolean           @default(false)
+  isApproximateLocation Boolean            @default(false)
   /// Private (max 100 chars): unit / floor / block, or the exact address when the site is a nearby spot.
-  addressDetail         String?           @db.VarChar(100)
-  status                TaskStatus        @default(PENDING)
+  addressDetail         String?            @db.VarChar(100)
+  status                TaskStatus         @default(PENDING)
   dueDate               DateTime?
   biddingStartedAt      DateTime?
   biddingEndsAt         DateTime?
-  isOverdue             Boolean           @default(false)
+  isOverdue             Boolean            @default(false)
   overdueNotifiedAt     DateTime?
   /// When the task became EXPIRED (deadline passed with nobody assigned)
   expiredAt             DateTime?
-  escrowStatus          EscrowStatus      @default(NONE)
-  paymentStatus         TaskPaymentStatus @default(UNPAID)
+  /// Hours the job is expected to take (the requester's estimate, or the category default)
+  estimatedHours        Float?
+  /// When the assigned provider plans to start, taken from the accepted bid
+  scheduledStartAt      DateTime?
+  /// Reminders sent to assign a provider before the deadline: 0 none, 1 the 24-hour one, 2 the 2-hour one
+  assignReminderStage   Int                @default(0)
+  messages              TaskMessage[]
+  contactShares         TaskContactShare[]
+  escrowStatus          EscrowStatus       @default(NONE)
+  paymentStatus         TaskPaymentStatus  @default(UNPAID)
   escrowAmount          Float?
   escrowHeldAt          DateTime?
   escrowReleasedAt      DateTime?
   canceledAt            DateTime?
   cancellationReason    String?
-  isOnSite              Boolean           @default(false)
+  isOnSite              Boolean            @default(false)
   onSiteVerifiedAt      DateTime?
-  isDeleted             Boolean           @default(false)
+  isDeleted             Boolean            @default(false)
   deletedAt             DateTime?
   reviewedByAdminAt     DateTime?
   reviewedByAdminId     Int?
-  createdAt             DateTime          @default(now())
-  updatedAt             DateTime          @updatedAt
-  imageUrls             String[]          @default([])
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  imageUrls             String[]           @default([])
 
   createdById Int
   createdBy   User @relation("TasksCreated", fields: [createdById], references: [id], onDelete: Cascade)
@@ -277,6 +288,10 @@ model Bid {
   price                   Float
   message                 String?
   estimatedCompletionTime String?
+  /// When the provider plans to start the job
+  proposedStartAt         DateTime?
+  /// How many hours the provider expects the job to take
+  estimatedHours          Float?
   status                  BidStatus @default(PENDING)
   createdAt               DateTime  @default(now())
 
@@ -672,4 +687,46 @@ model UserWarning {
 
   @@index([userId, createdAt])
   @@map("USER_WARNINGS")
+}
+
+model TaskCompletionPin {
+  taskId       Int       @id
+  task         Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  providerId   Int
+  siteVersion  Int
+  encryptedPin String
+  consumedAt   DateTime?
+  attempts     Int       @default(0)
+  expiresAt    DateTime
+  verifiedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@map("TASK_COMPLETION_PINS")
+}
+
+/// In-app chat between a task's requester and its assigned provider, so neither has to share a phone number.
+model TaskMessage {
+  id        Int       @id @default(autoincrement())
+  taskId    Int
+  task      Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  senderId  Int
+  sender    User      @relation("TaskMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  body      String    @db.VarChar(1000)
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([taskId, createdAt])
+  @@map("TASK_MESSAGES")
+}
+
+/// A participant chose to show their phone number to the other side of this task.
+model TaskContactShare {
+  taskId    Int
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([taskId, userId])
+  @@map("TASK_CONTACT_SHARES")
 }

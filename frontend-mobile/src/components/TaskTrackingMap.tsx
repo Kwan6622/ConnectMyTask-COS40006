@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AppState, Platform, StyleSheet, Text, View } from "react-native";
+import { Alert, Platform, StyleSheet, Text, View } from "react-native";
 import * as Location from "expo-location";
 import WebView, { type WebViewMessageEvent } from "react-native-webview";
 import { Button } from "@/components/Button";
@@ -8,12 +8,12 @@ import { api } from "@/services/api";
 import { Task, User } from "@/types";
 import { colors, radius } from "@/theme/tokens";
 import { useMapTouchLock } from "@/components/ScrollLock";
-import { buildLocationEvidence, buildVerificationEvidence } from "@/utils/locationVerification";
+import { buildVerificationEvidence } from "@/utils/locationVerification";
 import {
-  LOCATION_SAMPLE_INTERVAL_MS,
-  shouldUploadLocation,
-  type LastUploadedLocation,
-} from "@/utils/locationSharing";
+  isBackgroundLocationSharing,
+  startBackgroundLocationSharing,
+  stopBackgroundLocationSharing,
+} from "@/utils/backgroundLocation";
 import { isProvider } from "@/utils/taskUtils";
 
 type Point = { latitude: number; longitude: number };
@@ -22,7 +22,6 @@ type RoadRoute = {
   distanceKm: number;
   durationMinutes: number;
 };
-const MAX_LOCATION_SHARING_ACCURACY_METERS = 100;
 // Arrival check accepts GPS accuracy up to 100 m (MERGE decision; main uses 20 m).
 const MAX_VERIFICATION_ACCURACY_METERS = 100;
 type TrackingLog = {
@@ -163,11 +162,7 @@ export function TaskTrackingMap({ task, user }: TaskTrackingMapProps): React.Rea
   const [myLocationError, setMyLocationError] = useState("");
   const mapRef = useRef<WebView<object> | null>(null);
   const mapTouchLock = useMapTouchLock();
-  const sharingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const sharingSessionRef = useRef(0);
-  const sendInFlightRef = useRef(false);
   const routeRequestIdRef = useRef(0);
-  const lastUploadedLocationRef = useRef<LastUploadedLocation | null>(null);
   const mountedRef = useRef(true);
   const providerPoint = useMemo(() => getProviderPoint(latest), [latest]);
   // The map page is built once; later positions are pushed with injectJavaScript,
@@ -273,61 +268,22 @@ export function TaskTrackingMap({ task, user }: TaskTrackingMapProps): React.Rea
     }
   }, [task.id]);
 
-  const stopSharing = useCallback(() => {
-    sharingSessionRef.current += 1;
-    if (sharingIntervalRef.current) clearInterval(sharingIntervalRef.current);
-    sharingIntervalRef.current = null;
-    lastUploadedLocationRef.current = null;
-    setIsSharing(false);
-  }, []);
+  const stopSharing = useCallback(async () => {
+    try {
+      await stopBackgroundLocationSharing(task.id);
+      setIsSharing(false);
+    } catch (error: any) {
+      if (mountedRef.current) {
+        setSharingError(getTrackingErrorMessage(error, "Unable to stop background location sharing."));
+      }
+    }
+  }, [task.id]);
 
   useEffect(() => {
     if (!assignedProvider || !escrowFunded || !taskIsActive) {
       stopSharing();
     }
   }, [assignedProvider, escrowFunded, stopSharing, taskIsActive]);
-
-  const sendLocation = useCallback(async (
-    coords: Location.LocationObjectCoords,
-    timestamp: number,
-    sharingSession: number
-  ): Promise<boolean> => {
-    if (sharingSession !== sharingSessionRef.current) return false;
-    if (sendInFlightRef.current) return false;
-    if (coords.accuracy == null || !Number.isFinite(coords.accuracy)
-      || coords.accuracy <= 0 || coords.accuracy > MAX_LOCATION_SHARING_ACCURACY_METERS) {
-      setSharingError(`GPS accuracy must be ${MAX_LOCATION_SHARING_ACCURACY_METERS} metres or better to share your location.`);
-      return false;
-    }
-    const uploadStartedAt = Date.now();
-    if (!shouldUploadLocation(coords, lastUploadedLocationRef.current, uploadStartedAt)) return true;
-    sendInFlightRef.current = true;
-    try {
-      const evidence = buildLocationEvidence(coords, timestamp);
-      const response = await api.tracking.update({
-        taskId: Number(task.id),
-        ...evidence,
-        source: "GPS",
-      });
-      if (!mountedRef.current || sharingSession !== sharingSessionRef.current) return false;
-      lastUploadedLocationRef.current = {
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        uploadedAt: uploadStartedAt,
-      };
-      setLatest(response.data);
-      setSharingError("");
-      return true;
-    } catch (error: any) {
-      if (mountedRef.current && sharingSession === sharingSessionRef.current) {
-        if (error?.response?.status === 409) stopSharing();
-        setSharingError(getTrackingErrorMessage(error, "Unable to share your location."));
-      }
-      return false;
-    } finally {
-      sendInFlightRef.current = false;
-    }
-  }, [stopSharing, task.id]);
 
   const verifyTaskLocation = async (): Promise<void> => {
     if (isVerifyingArrival) return;
@@ -397,31 +353,13 @@ export function TaskTrackingMap({ task, user }: TaskTrackingMapProps): React.Rea
 
     setIsStarting(true);
     setSharingError("");
-    const sharingSession = ++sharingSessionRef.current;
     try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (permission.status !== "granted") throw new Error("Allow location access to share your live position.");
-      const point = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-      const firstLocationSent = await sendLocation(point.coords, point.timestamp, sharingSession);
-      if (!firstLocationSent) return;
+      await startBackgroundLocationSharing(task.id);
       if (!mountedRef.current) return;
-      sharingIntervalRef.current = setInterval(() => {
-        void Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High })
-          .then((position) => sendLocation(position.coords, position.timestamp, sharingSession))
-          .catch((error: any) => {
-            if (mountedRef.current) {
-              setSharingError(getTrackingErrorMessage(error, "Unable to get your current location."));
-            }
-          });
-      }, LOCATION_SAMPLE_INTERVAL_MS);
       setIsSharing(true);
     } catch (error: any) {
       if (mountedRef.current) {
-        stopSharing();
         setSharingError(getTrackingErrorMessage(error, "Unable to start GPS tracking."));
-      } else {
-        if (sharingIntervalRef.current) clearInterval(sharingIntervalRef.current);
-        sharingIntervalRef.current = null;
       }
     } finally {
       if (mountedRef.current) setIsStarting(false);
@@ -444,17 +382,22 @@ export function TaskTrackingMap({ task, user }: TaskTrackingMapProps): React.Rea
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (sharingIntervalRef.current) clearInterval(sharingIntervalRef.current);
-      sharingIntervalRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active" && assignedProvider) stopSharing();
-    });
-    return () => subscription.remove();
-  }, [assignedProvider, stopSharing]);
+    let mounted = true;
+    isBackgroundLocationSharing(task.id)
+      .then((sharing) => {
+        if (mounted) setIsSharing(sharing);
+      })
+      .catch((error: any) => {
+        if (mounted) setSharingError(getTrackingErrorMessage(error, "Unable to check background location sharing."));
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [task.id]);
 
   useEffect(() => {
     if (Platform.OS === "web" || !assignedProvider) return undefined;
@@ -514,7 +457,7 @@ export function TaskTrackingMap({ task, user }: TaskTrackingMapProps): React.Rea
     <Card title="Task live tracking">
       <Text style={styles.description}>
         {assignedProvider
-          ? "Share your journey with the requester. When you arrive at the task site, verify your location to start work."
+          ? "Share your journey with the requester (it keeps sharing when the app is in the background; Android shows a tracking notification). When you arrive at the task site, verify your location to start work."
           : "Follow the provider's route to the task location."}
       </Text>
       {assignedProvider && addressDetail ? (

@@ -58,12 +58,26 @@ async function createBid(taskId, payload, currentUser) {
     throw err;
   }
 
+  const previous = await bidsRepository.findProviderBid(taskId, currentUser.id);
+  if (previous) {
+    throw Object.assign(new Error(previous.status === 'WITHDRAWN'
+      ? 'You cancelled this job earlier, so you cannot bid on it again.'
+      : 'You have already placed a bid on this task.'), { statusCode: 409 });
+  }
+
+  // Time planning: the planned start must leave room before the deadline and must not
+  // clash with a job this provider already holds (travel time included).
+  const { proposedStartAt, estimatedHours } = await require('../tasks/schedule')
+    .checkBidSchedule(task, payload, currentUser.id);
+
   const bid = await bidsRepository.createBid({
     taskId,
     providerId: currentUser.id,
     price: payload.amount,
     message: payload.message || null,
     estimatedCompletionTime: payload.estimatedCompletionTime || null,
+    proposedStartAt,
+    estimatedHours,
     status: 'PENDING',
   });
 

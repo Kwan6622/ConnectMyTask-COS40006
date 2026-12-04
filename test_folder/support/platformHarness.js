@@ -45,6 +45,9 @@ function createStore() {
     activities: [],
     notifications: [],
     disputes: [],
+    completionPins: [],
+    messages: [],
+    contactShares: [],
     verifications: [],
     ratings: [],
     payments: [],
@@ -110,6 +113,17 @@ const fakePrisma = {
       return t && !t.isDeleted ? copy(t) : null;
     },
   },
+  taskCompletionPin: {
+    findUnique: async ({ where }) => copy(store.completionPins.find(p => p.taskId === where.taskId) || null),
+    upsert: async ({ where, create, update }) => {
+      let row = store.completionPins.find(p => p.taskId === where.taskId);
+      if (row) Object.assign(row, update); else { row = { ...create }; store.completionPins.push(row); }
+      return copy(row);
+    },
+    update: async ({ where, data }) => copy(Object.assign(store.completionPins.find(p => p.taskId === where.taskId), data)),
+  },
+  dispute: { findFirst: async ({ where }) => copy(store.disputes.find(d => d.taskId === where.taskId && where.status.in.includes(d.status)) || null) },
+  taskActivityLog: { create: async ({ data }) => logActivity(data) },
   bid: {
     findFirst: async ({ where }) => copy(store.bids.find((b) => b.taskId === where.taskId && b.providerId === where.providerId) || null),
   },
@@ -167,6 +181,7 @@ class FakeStripe {
 // ------------------------------------------------------ mocked modules
 function installMocks() {
   process.env.NODE_ENV = 'test';
+  process.env.TASK_PIN_SECRET = require('node:crypto').randomBytes(32).toString('hex');
   mockModule('config/env.js', {
     env: {
       NODE_ENV: 'test',
@@ -278,6 +293,48 @@ function installMocks() {
     && (!filters.category || t.category === filters.category));
 
   const taskRepository = {
+    // Time planning, one job at a time, provider cancellation, deadline reminders
+    listProviderCommittedTasks: async (providerId) => copy(store.tasks
+      .filter((t) => !t.isDeleted && t.assignedProviderId === providerId && ['ASSIGNED', 'IN_PROGRESS'].includes(t.status))),
+    findOtherTaskInProgress: async (providerId, excludeTaskId) => {
+      const t = store.tasks.find((x) => !x.isDeleted && x.assignedProviderId === providerId && x.status === 'IN_PROGRESS' && x.id !== Number(excludeTaskId));
+      return t ? { id: t.id, title: t.title } : null;
+    },
+    countProviderCancellations: async (providerId, since) => store.activities
+      .filter((a) => a.actorId === providerId && a.action === 'PROVIDER_CANCELLED' && new Date(a.createdAt) >= since).length,
+    countRecentExpiredWithBids: async (requesterId, since, excludeTaskId) => store.activities
+      .filter((a) => a.action === 'TASK_EXPIRED' && new Date(a.createdAt) >= since && a.taskId !== Number(excludeTaskId)
+        && findTask(a.taskId)?.createdById === requesterId && Number(a.metadata?.bidCount) > 0).length,
+    listTasksNeedingAssignReminder: async (at, horizon) => copy(store.tasks
+      .filter((t) => !t.isDeleted && !t.assignedProviderId && ['OPEN', 'BIDDING'].includes(t.status)
+        && new Date(t.dueDate) > at && new Date(t.dueDate) <= horizon && (t.assignReminderStage || 0) < 2
+        && store.bids.some((b) => b.taskId === t.id && b.status === 'PENDING'))
+      .map((t) => ({ ...t, assignReminderStage: t.assignReminderStage || 0, _count: { bids: store.bids.filter((b) => b.taskId === t.id && b.status === 'PENDING').length } }))),
+    advanceAssignReminderStage: async (taskId, fromStage, toStage) => {
+      const t = findTask(taskId);
+      if (!t || (t.assignReminderStage || 0) !== fromStage) return false;
+      t.assignReminderStage = toStage;
+      return true;
+    },
+    reopenTaskAfterProviderCancel: async (taskId, providerId, reason) => {
+      const t = findTask(taskId);
+      if (!t || t.assignedProviderId !== providerId || t.status !== 'ASSIGNED') return null;
+      const others = store.bids.filter((b) => b.taskId === taskId && b.providerId !== providerId && b.status === 'REJECTED');
+      Object.assign(t, {
+        status: others.length ? 'BIDDING' : 'OPEN', assignedProviderId: null, scheduledStartAt: null,
+        escrowStatus: 'NONE', paymentStatus: 'UNPAID', escrowAmount: null, escrowHeldAt: null, escrowReleasedAt: null,
+        biddingStartedAt: others.length ? now() : null, biddingEndsAt: null, assignReminderStage: 0, cancellationReason: reason,
+      });
+      store.bids.filter((b) => b.taskId === taskId && b.providerId === providerId).forEach((b) => { b.status = 'WITHDRAWN'; });
+      others.forEach((b) => { b.status = 'PENDING'; });
+      return copy(t);
+    },
+    // 24-hour auto release of tasks the requester never confirmed
+    listTasksDueForAutoRelease: async (cutoff) => copy(store.tasks
+      .filter((t) => !t.isDeleted && t.status === 'PENDING_CONFIRMATION' && t.escrowStatus === 'HELD'
+        && store.activities.some((a) => a.taskId === t.id && a.action === 'PROGRESS_MARKED_COMPLETED' && new Date(a.createdAt) <= cutoff)
+        && !store.disputes.some((d) => d.taskId === t.id && ['OPEN', 'UNDER_REVIEW'].includes(d.status)))
+      .map((t) => ({ id: t.id }))),
     // Expired tasks
     listExpirableTasks: async (at) => copy(store.tasks
       .filter((t) => !t.isDeleted && !t.assignedProviderId && ['OPEN', 'BIDDING'].includes(t.status) && t.dueDate && new Date(t.dueDate) < at)
@@ -292,7 +349,7 @@ function installMocks() {
     repostTask: async (taskId, data) => {
       const task = findTask(taskId);
       if (!task || task.status !== 'EXPIRED') return false;
-      Object.assign(task, data, { status: 'OPEN', expiredAt: null, isOverdue: false, overdueNotifiedAt: null, biddingStartedAt: null, biddingEndsAt: null });
+      Object.assign(task, data, { status: 'OPEN', expiredAt: null, assignReminderStage: 0, isOverdue: false, overdueNotifiedAt: null, biddingStartedAt: null, biddingEndsAt: null });
       return true;
     },
     deleteTaskPermanently: async (taskId) => {
@@ -337,6 +394,7 @@ function installMocks() {
       Object.assign(task, {
         assignedProviderId: bid.providerId, status: 'ASSIGNED', biddingEndsAt: now(), escrowStatus: 'PENDING_DEPOSIT',
         paymentStatus: 'ESCROW_PENDING', escrowAmount: bid.price, escrowHeldAt: null, escrowReleasedAt: null,
+        scheduledStartAt: bid.proposedStartAt || null, estimatedHours: bid.estimatedHours ?? task.estimatedHours ?? null,
       });
       bid.status = 'ACCEPTED';
       store.bids.filter((b) => b.taskId === taskId && b.id !== bidId).forEach((b) => { b.status = 'REJECTED'; });
@@ -376,6 +434,30 @@ function installMocks() {
   };
   mockModule('modules/tasks/repository.js', taskRepository);
 
+  // Task chat and phone sharing
+  const person = (id) => { const u = findUser(id); return u ? { id: u.id, name: u.name, phone: u.phone || null, profilePhotoUrl: null } : null; };
+  mockModule('modules/messages/repository.js', {
+    getTaskParticipants: async (taskId) => {
+      const t = findTask(taskId);
+      if (!t || t.isDeleted) return null;
+      return copy({ id: t.id, title: t.title, status: t.status, createdById: t.createdById, assignedProviderId: t.assignedProviderId,
+        createdBy: person(t.createdById), assignedProvider: t.assignedProviderId ? person(t.assignedProviderId) : null });
+    },
+    listMessages: async (taskId) => copy(store.messages.filter((m) => m.taskId === taskId)),
+    createMessage: async (data) => { const row = { id: nextId(), readAt: null, createdAt: now(), ...data }; store.messages.push(row); return copy(row); },
+    markRead: async (taskId, readerId, at = now()) => {
+      const rows = store.messages.filter((m) => m.taskId === taskId && m.senderId !== readerId && !m.readAt);
+      rows.forEach((m) => { m.readAt = at; });
+      return rows.length;
+    },
+    countUnreadFrom: async (taskId, senderId) => store.messages.filter((m) => m.taskId === taskId && m.senderId === senderId && !m.readAt).length,
+    listContactShares: async (taskId) => copy(store.contactShares.filter((x) => x.taskId === taskId)),
+    shareContact: async (taskId, userId) => {
+      if (!store.contactShares.some((x) => x.taskId === taskId && x.userId === userId)) store.contactShares.push({ taskId, userId, createdAt: now() });
+    },
+    unshareContact: async (taskId, userId) => { store.contactShares = store.contactShares.filter((x) => !(x.taskId === taskId && x.userId === userId)); },
+  });
+
   const bidWithProvider = (bid) => {
     const u = findUser(bid.providerId);
     return copy({
@@ -392,6 +474,8 @@ function installMocks() {
   mockModule('modules/bids/repository.js', {
     createBid: async (data) => { const row = { id: nextId(), createdAt: now(), ...data }; store.bids.push(row); return copy(row); },
     getTaskById: async (id) => taskWithCounts(findTask(id)),
+    findBidById: async (id) => copy(store.bids.find((b) => b.id === Number(id)) || null),
+    findProviderBid: async (taskId, providerId) => copy(store.bids.find((b) => b.taskId === taskId && b.providerId === providerId) || null),
     listBidsForTask: async (taskId) => store.bids.filter((b) => b.taskId === taskId).map(bidWithProvider),
     listBidsForProvider: async (providerId) => store.bids.filter((b) => b.providerId === providerId)
       .map((b) => ({ ...copy(b), task: copy(findTask(b.taskId)) })),

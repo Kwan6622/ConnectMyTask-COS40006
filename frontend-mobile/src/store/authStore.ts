@@ -4,6 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api, setApiAccessToken } from "@/services/api";
 import { AuthState, SignUpInput, User } from "@/types";
 import { getDisplayName } from "@/utils/taskUtils";
+import { stopBackgroundLocationSharing } from "@/utils/backgroundLocation";
 
 interface AuthStore extends AuthState {
   hasHydrated: boolean;
@@ -158,6 +159,9 @@ export const useAuthStore = create<AuthStore>()(
   },
 
   logout: () => {
+    void stopBackgroundLocationSharing().catch((error) => {
+      console.error("[authStore] Unable to stop background location sharing during logout.", error);
+    });
     setApiAccessToken(null);
     set({
       user: null,

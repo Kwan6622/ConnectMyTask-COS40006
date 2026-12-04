@@ -9,7 +9,6 @@ async function createBid(data) {
           id: true,
           name: true,
           email: true,
-          phone: true,
           profilePhotoUrl: true,
           skills: true,
         },
@@ -46,7 +45,6 @@ async function listBidsForTask(taskId) {
           id: true,
           name: true,
           email: true,
-          phone: true,
           profilePhotoUrl: true,
           skills: true,
           providerProfile: { select: { specialties: true } },
@@ -74,7 +72,6 @@ async function listBidsForProvider(providerId) {
               id: true,
               name: true,
               email: true,
-              phone: true,
             },
           },
         },
@@ -102,8 +99,19 @@ async function markTaskAsBidding(taskId, biddingStartedAt, biddingEndsAt) {
   });
 }
 
+async function findBidById(id) {
+  return prisma.bid.findUnique({ where: { id } });
+}
+
+/** The provider's bid on a task, whatever its status (one bid per provider per task). */
+async function findProviderBid(taskId, providerId) {
+  return prisma.bid.findFirst({ where: { taskId, providerId } });
+}
+
 module.exports = {
   createBid,
+  findBidById,
+  findProviderBid,
   getTaskById,
   listBidsForTask,
   listBidsForProvider,

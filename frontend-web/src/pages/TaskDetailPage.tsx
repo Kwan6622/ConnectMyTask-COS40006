@@ -19,10 +19,11 @@ import { Card } from '../components/common/Card';
 import { Input } from '../components/common/Input';
 import { Modal } from '../components/common/Modal';
 import { useAuthStore } from '../stores/auth.store';
+import { ProviderSchedule } from '../components/task/ProviderSchedule';
 import { useTaskStore } from '../stores/task.store';
 import { api } from '../services/api';
 import { TaskTrackingMap } from '../components/task/TaskTrackingMap';
-import { formatVnd } from '../utils';
+import { formatDateTime, formatVnd } from '../utils';
 import {
   AWAITING_DEPOSIT_MESSAGE,
   LOCATION_VERIFICATION_MESSAGE,
@@ -56,7 +57,9 @@ export const TaskDetailPage: React.FC = () => {
 
   const [bidAmount, setBidAmount] = useState('');
   const [bidMessage, setBidMessage] = useState('');
-  const [bidEta, setBidEta] = useState('');
+  // Time planning: when the provider will start and how many hours the job takes.
+  const [bidStart, setBidStart] = useState('');
+  const [bidHours, setBidHours] = useState('');
   const [isSubmittingBid, setIsSubmittingBid] = useState(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [isDepositingEscrow, setIsDepositingEscrow] = useState(false);
@@ -272,16 +275,27 @@ export const TaskDetailPage: React.FC = () => {
       toast.error('Please enter a valid offer amount');
       return;
     }
+    if (!bidStart) {
+      toast.error('Choose when you will start, so the requester can plan and your jobs do not overlap');
+      return;
+    }
+    const hours = Number(bidHours || task.estimatedHours || 0);
+    if (!hours || hours < 0.5 || hours > 72) {
+      toast.error('Enter how many hours the job will take (0.5 to 72)');
+      return;
+    }
     setIsSubmittingBid(true);
     try {
       await submitBid(String(task.id), {
         amount,
         message: bidMessage.trim() || undefined,
-        estimatedCompletionTime: bidEta.trim() || undefined,
+        proposedStartAt: new Date(bidStart).toISOString(),
+        estimatedHours: hours,
       });
       setBidAmount('');
       setBidMessage('');
-      setBidEta('');
+      setBidStart('');
+      setBidHours('');
       toast.success('Bid submitted successfully');
     } catch (error: any) {
       const message = error?.response?.data?.message || error?.message || 'Failed to submit bid';
@@ -608,7 +622,6 @@ export const TaskDetailPage: React.FC = () => {
                 )}
                 <div>
                   <p className="font-semibold text-dark-900 text-lg">{requester?.fullName || requester?.name || 'Anonymous'}</p>
-                  {requester?.phone && <p className="text-dark-600">Phone: {requester.phone}</p>}
                   <div className="flex items-center gap-1 mt-2">
                     <StarIcon className="w-4 h-4 fill-yellow-400 text-yellow-400" />
                     <span className="text-sm text-dark-700 font-semibold">
@@ -654,6 +667,11 @@ export const TaskDetailPage: React.FC = () => {
                               Rating: {Number(bid.provider?.rating || 0).toFixed(1)} ({bid.provider?.ratingCount || 0}) · Completed: {bid.provider?.completedTasks || 0} · Category expertise: {bid.provider?.expertiseMatch ? 'Yes' : 'Not listed'}
                             </p>
                             {bid.message && <p className="text-sm text-dark-600 mt-1">{bid.message}</p>}
+                            {bid.proposedStartAt && (
+                              <p className="text-sm text-dark-700 mt-1">
+                                Starts {formatDateTime(bid.proposedStartAt)}{bid.estimatedHours ? ` · about ${bid.estimatedHours} h` : ''}
+                              </p>
+                            )}
                             {(bid as any).estimatedCompletionTime && (
                               <p className="text-sm text-dark-500 mt-1">ETA: {(bid as any).estimatedCompletionTime}</p>
                             )}
@@ -883,12 +901,35 @@ export const TaskDetailPage: React.FC = () => {
                       placeholder="Your offer amount"
                       leftIcon={<CurrencyDollarIcon className="w-5 h-5" />}
                     />
-                    <Input
-                      type="text"
-                      value={bidEta}
-                      onChange={(e) => setBidEta(e.target.value)}
-                      placeholder="Completion time (optional)"
-                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="text-sm text-dark-700">
+                        I will start at
+                        <input
+                          type="datetime-local"
+                          value={bidStart}
+                          onChange={(e) => setBidStart(e.target.value)}
+                          className="mt-1 block w-full rounded-xl border border-dark-200 px-3 py-2"
+                        />
+                      </label>
+                      <label className="text-sm text-dark-700">
+                        Hours of work
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={72}
+                          step={0.5}
+                          value={bidHours}
+                          placeholder={task.estimatedHours ? String(task.estimatedHours) : '2'}
+                          onChange={(e) => setBidHours(e.target.value)}
+                          className="mt-1 block w-full rounded-xl border border-dark-200 px-3 py-2"
+                        />
+                      </label>
+                    </div>
+                    <p className="text-xs text-dark-500">
+                      {task.estimatedHours ? `The requester expects about ${task.estimatedHours} hour(s). ` : ''}
+                      Start and end must fit before the deadline and must not overlap a job you already have (travel time is added).
+                    </p>
+                    <ProviderSchedule compact />
                     <textarea
                       value={bidMessage}
                       onChange={(e) => setBidMessage(e.target.value)}

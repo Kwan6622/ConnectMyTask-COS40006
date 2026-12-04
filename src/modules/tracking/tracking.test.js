@@ -14,7 +14,8 @@ const fake = {
     queue = run.catch(() => {});
     return run;
   },
-  task: { findUnique: async () => copy(task) },
+  // findFirst: no other task in progress for the provider (one job at a time check).
+  task: { findUnique: async () => copy(task), findFirst: async () => null },
   taskLocationVerification: {
     findUnique: async ({ where }) => copy(verifications.find(v => v.requestId === where.requestId) || null),
     findFirst: async ({ where }) => copy([...verifications].reverse().find(v => v.taskId === where.taskId && v.providerId === where.providerId) || null),

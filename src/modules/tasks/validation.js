@@ -20,6 +20,8 @@ const createTaskSchema = z.object({
   deadline: z.string().optional(),
   aiSuggestedPrice: z.number().positive().optional(),
   imageUrls: z.array(z.string().url()).max(3, 'Max 3 images per task').optional(),
+  // Expected length of the job in hours; the category default is used when left out.
+  estimatedHours: z.number().min(0.5).max(72).optional(),
 });
 
 const listTasksQuerySchema = z.object({
@@ -86,6 +88,12 @@ const cancelTaskSchema = z.object({
   reason: z.string().min(3).max(500),
 });
 
+// The assigned provider drops the job: a reason from the list is required, plus a note for OTHER.
+const providerCancelSchema = z.object({
+  reasonCode: z.enum(['REQUESTER_UNREACHABLE', 'SCOPE_CHANGED', 'UNSAFE_SITE', 'PERSONAL_EMERGENCY', 'SCHEDULE_CONFLICT', 'OTHER']),
+  note: z.string().trim().max(500).optional(),
+});
+
 const disputeIdParamsSchema = z.object({
   id: z.string().regex(/^\d+$/),
   disputeId: z.string().regex(/^\d+$/),
@@ -123,6 +131,7 @@ const updateTaskSchema = z
   .passthrough();
 
 module.exports = {
+  providerCancelSchema,
   createTaskSchema,
   listTasksQuerySchema,
   taskIdParamsSchema,

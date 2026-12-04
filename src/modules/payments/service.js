@@ -536,7 +536,12 @@ async function refundEscrowForTask(taskId, currentUser, options = {}) {
     lifecycleStatus: 'REFUNDED',
   });
 
-  const updatedTask = await paymentsRepository.updateTaskState(task.id, {
+  // keepTaskOpen: the provider dropped the job, so the money goes back but the task is
+  // reopened for other bidders by the caller instead of being cancelled.
+  const updatedTask = await paymentsRepository.updateTaskState(task.id, options.keepTaskOpen ? {
+    escrowStatus: 'REFUNDED',
+    paymentStatus: 'REFUNDED',
+  } : {
     status: 'CANCELLED',
     escrowStatus: 'REFUNDED',
     paymentStatus: 'REFUNDED',

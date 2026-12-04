@@ -276,6 +276,63 @@ Không cần train AI: mỗi task đã có tọa độ chính xác, mỗi phư�
   - nếu không có lý do nào ở trên: "Open for bids" / "Taking bids now"
 - **Giao diện**: thẻ gợi ý có viền màu chàm và một nhãn nhỏ nằm trên cạnh trên bên trái, ghi tối đa 2 lý do. Có trên web (Browse Tasks → Suggested) và mobile (màn Suggested tasks).
 
+### 4.5l Góp ý client: provider huỷ, hết hạn có bid, chat, một việc một lúc, lịch làm việc (2026-12-04)
+
+- **Provider huỷ task** (`POST /api/tasks/:id/provider-cancel`, `providerCancelTask` trong `tasks/service.js`):
+  - Bắt buộc chọn lý do: `REQUESTER_UNREACHABLE`, `SCOPE_CHANGED`, `UNSAFE_SITE` (lỗi phía requester), `PERSONAL_EMERGENCY`, `SCHEDULE_CONFLICT`, `OTHER` (lỗi phía provider; `OTHER` cần ghi chú ít nhất 10 ký tự).
+  - Chỉ huỷ được khi task `ASSIGNED` và chưa có progress. Đã bắt đầu làm thì phải mở dispute.
+  - Nếu đã nạp cọc thì hoàn cho requester (`refundEscrowForTask` với `keepTaskOpen`). Task quay lại `BIDDING` nếu còn bid khác (các bid đó được mở lại `PENDING`), không thì `OPEN`. Bid của provider huỷ thành `WITHDRAWN` và không bid lại được. Xác minh GPS bị thu hồi.
+  - Phạt: lý do phía requester thì không phạt. Lý do phía provider bị 1 cảnh cáo nếu huỷ trong vòng 24 giờ trước giờ bắt đầu (hoặc hạn), hoặc đây là lần thứ 3 trong 30 ngày.
+- **Hết hạn khi đã có bid** (`tasks/expiry.js`):
+  - Nhắc requester 24 giờ và 2 giờ trước hạn khi có bid đang chờ (`assignReminderStage`, mỗi mốc một lần; sửa hạn thì đếm lại). Chạy mỗi 10 phút trong `server.js` và khi mở danh sách.
+  - Hết hạn lần đầu trong 30 ngày: chỉ thông báo. Lặp lại trong 30 ngày: 1 cảnh cáo. Provider đã bid không bao giờ bị phạt.
+- **Chat trong app** (module mới `src/modules/messages`):
+  - `GET/POST /api/tasks/:id/messages`, chỉ requester và provider được giao. Admin chỉ đọc. Mở khi đã giao provider; provider huỷ thì mất quyền.
+  - Số điện thoại Việt Nam gõ trong tin nhắn bị che.
+  - Thông báo khi có tin mới (chỉ tin đầu tiên chưa đọc). Giao diện hỏi lại mỗi 5 giây (socket hiện chưa có xác thực).
+  - Số điện thoại chỉ hiện khi chính chủ bấm "Share my phone" (`GET/PUT /api/tasks/:id/contact`). `phone` đã bỏ khỏi dữ liệu task, bid, thông báo.
+- **Một việc một lúc** (`schedule.assertNotWorkingElsewhere`): khi provider đang có task `IN_PROGRESS` thì không check-in GPS, không chuyển sang `IN_PROGRESS`, không cập nhật progress/subtask ở task khác (409 `ANOTHER_TASK_IN_PROGRESS`). Báo xong 100% (`PENDING_CONFIRMATION`) là được làm task tiếp.
+- **Cân đối thời gian** (`src/modules/tasks/schedule.js`):
+  - Task có `estimatedHours` (requester nhập, hoặc mặc định theo danh mục).
+  - Bid có `proposedStartAt` và `estimatedHours`. Giờ kết thúc phải trước hạn, và không trùng các việc provider đang giữ, có tính thời gian di chuyển (20 km/h, từ 15 đến 120 phút) (409 `SCHEDULE_CONFLICT`).
+  - Khi giao, giờ bắt đầu và số giờ được chép vào task (`scheduledStartAt`). Giao tay bị chặn nếu provider đã nhận việc khác trùng giờ. Tự giao bỏ qua các bid bị trùng.
+  - `GET /api/tasks/provider/schedule/me` trả lịch theo giờ, kèm thời gian trống giữa hai việc.
+- **Database**: migration `20261204100000_task_feedback_workflow`:
+  - Thêm cột `TASKS.estimatedHours`, `scheduledStartAt`, `assignReminderStage` và `BIDS.proposedStartAt`, `estimatedHours`.
+  - Tạo bảng `TASK_MESSAGES` và `TASK_CONTACT_SHARES`.
+  - **Chưa áp lên database nào.**
+- **Giao diện web và mobile**:
+  - Form bid có giờ bắt đầu, số giờ và lịch của mình.
+  - Danh sách bid hiện giờ bắt đầu.
+  - Dashboard provider có "My Schedule".
+  - Trang tiến độ có giờ dự kiến, nút "Cancel this job" (có lý do) và khung Messages kèm chia sẻ số điện thoại.
+  - Trang đăng task có ô số giờ.
+  - Bỏ hiển thị số điện thoại cũ.
+- **Test**:
+  - `test_folder/feedback.flow.test.js` (G1 đến G5, đã thêm vào `test:flows`).
+  - Sửa `warnings.flow` E2 theo luật cảnh cáo mềm.
+  - Harness có thêm bảng tin nhắn, chia sẻ số và các hàm repository mới.
+
+### 4.5k Completion PIN: xác nhận tại chỗ, tự trả tiền sau 24 giờ (2026-12-02)
+
+Chuyển từ MERGE-CMT (tính năng PIN gốc ở commit `a775d35`, cộng thay đổi theo góp ý client ở mục 4.5m bên MERGE-CMT). OPTIMIZED trước đây chưa có PIN.
+
+- **Luồng**: provider báo 100% không cần PIN, task chuyển `PENDING_CONFIRMATION` và requester nhận thông báo "đưa PIN hoặc xác nhận, quá 24 giờ sẽ tự trả tiền". Requester canh theo hạn của task để có mặt lúc bàn giao và đọc PIN.
+  - PIN đúng (provider đang xác minh GPS tại chỗ) thì task chuyển `PAID` ngay.
+  - Nếu PIN được đưa trước khi báo 100%, lần báo 100% đó trả tiền luôn.
+  - Nút Confirm completion vẫn giữ cho requester không có mặt.
+  - Không có PIN, xác nhận hay dispute trong 24 giờ sau khi báo xong thì tự trả (`AUTO_RELEASE_HOURS`). Dispute mở trong 24 giờ sẽ chặn việc tự trả.
+  - Ba cách xác nhận đều đi qua chung `finalizeCompletion`, nên chỉ trả tiền một lần.
+- **PIN**: 6 số, mã hoá AES-GCM bằng `TASK_PIN_SECRET` (hoặc `JWT_SECRET`, ít nhất 32 ký tự). Hạn 30 phút, khoá sau 5 lần sai, chỉ requester xem được, chỉ dùng một lần (`src/modules/tasks/pin.js`, route `/api/tasks/:id/completion-pin`, `/verify`).
+- **Database**: model `TaskCompletionPin`, migration `20261129120000_task_completion_pin` (bảng `TASK_COMPLETION_PINS`). **Chưa áp lên database nào từ thư mục này.**
+- **Tự trả tiền** chạy mỗi 10 phút trong `server.js` và khi mở trang task, My Tasks, My Active Tasks.
+- **Giao diện**: khung Completion PIN trên trang tiến độ web (`CompletionPin.tsx`, `TaskProgressPage`) và mobile (`task-progress`), hiện khi task `IN_PROGRESS` hoặc `PENDING_CONFIRMATION`. Thông báo sau khi báo 100% ghi "xin PIN" hoặc "đã nhận tiền".
+- **Test**:
+  - `src/modules/tasks/pin.test.js` (mới).
+  - `escrow.test.js`: không PIN thì chờ, có PIN thì trả, tự trả chỉ một lần.
+  - `test_folder/pin.flow.test.js` (mới, đã thêm vào `npm run test:flows`): F1.1 đến F1.6, gồm tự trả sau 24 giờ và dispute chặn tự trả.
+  - Harness có thêm bảng PIN trong bộ nhớ.
+
 ### 4.5 Test cờ fraud (2026-11-27)
 
 Test chỉ dùng code đang có sẵn: `src/modules/tasks/riskEvaluator.js`, cùng `createTask`/`updateTask`/`toPublicTask` trong `tasks/service.js`.
@@ -366,7 +423,7 @@ npx prisma migrate deploy
 
 ## 8. Biến môi trường (chỉ ghi tên, không ghi giá trị)
 
-- Root `.env`: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_BRANCH=quang_testing`, `GEOCODING_API_KEY`, `CLOUDINARY_*`, Stripe, JWT, ...
+- Root `.env`: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_BRANCH=quang_testing`, `GEOCODING_API_KEY`, `CLOUDINARY_*`, Stripe, JWT, `TASK_PIN_SECRET` (cho Completion PIN, ít nhất 32 ký tự; không có thì dùng `JWT_SECRET`), ...
 - `frontend-web/.env`: `VITE_CLOUDINARY_*`
 - `frontend-mobile/.env`: `EXPO_PUBLIC_CLOUDINARY_*`, `EXPO_PUBLIC_API_URL`
 

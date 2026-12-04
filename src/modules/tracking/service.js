@@ -170,6 +170,8 @@ async function verifyTaskLocation(taskId, payload, user) {
         code: 'ESCROW_FUNDING_REQUIRED',
       });
     }
+    // One job at a time: no check-in at a second site while another job is in progress.
+    await require('../tasks/schedule').assertNotWorkingElsewhere(user.id, taskId);
     if (await trackingRepository.getVerificationByRequestId(payload.requestId)) {
       throw Object.assign(new Error('Location verification request was already used'), { statusCode: 409 });
     }

@@ -129,6 +129,8 @@ export default function PostTaskScreen(): React.ReactElement {
   const [budget, setBudget] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [maxBids, setMaxBids] = useState("30");
+  // How long the job should take; providers plan their day with it. Empty = category default.
+  const [estimatedHours, setEstimatedHours] = useState("");
   const [aiSuggestion, setAiSuggestion] = useState<AiBudgetSuggestion | null>(null);
   const [isGettingAiBudgetSuggestion, setIsGettingAiBudgetSuggestion] = useState(false);
   const [selectedImages, setSelectedImages] = useState<ImagePicker.ImagePickerAsset[]>([]);
@@ -311,6 +313,7 @@ export default function PostTaskScreen(): React.ReactElement {
         budget: parseVndInput(budget),
         aiSuggestedPrice: aiSuggestion?.suggestedBudget,
         maxBids: Number(maxBids || 30),
+        estimatedHours: estimatedHours.trim() && Number(estimatedHours) >= 0.5 && Number(estimatedHours) <= 72 ? Number(estimatedHours) : undefined,
         wardId: place.wardId as number,
         isApproximateLocation,
         addressDetail: addressDetail.trim() || undefined,
@@ -546,6 +549,15 @@ export default function PostTaskScreen(): React.ReactElement {
             keyboardType="numeric"
             helperText="You can limit how many providers can bid on this task (maximum 100)."
             error={errors.maxBids}
+          />
+
+          <Input
+            label="How long will it take? (hours, optional)"
+            placeholder="e.g. 2"
+            value={estimatedHours}
+            onChangeText={(value) => setEstimatedHours(value.replace(/[^0-9.]/g, ""))}
+            keyboardType="decimal-pad"
+            helperText="0.5 to 72 hours. Left empty, a typical length for the category is used."
           />
 
           <Input

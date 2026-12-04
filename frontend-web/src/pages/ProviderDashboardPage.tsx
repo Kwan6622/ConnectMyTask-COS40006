@@ -14,6 +14,7 @@ import { Button } from '../components/common/Button';
 import { useAuthStore } from '../stores/auth.store';
 import { useTaskStore } from '../stores/task.store';
 import { formatVnd } from '../utils';
+import { ProviderSchedule } from '../components/task/ProviderSchedule';
 
 
 function statusLabel(status: string) {
@@ -133,6 +134,8 @@ export const ProviderDashboardPage: React.FC = () => {
             </button>
           </div>
         </div>
+
+        <ProviderSchedule />
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           <Card className="p-6 border-0 shadow-lg">

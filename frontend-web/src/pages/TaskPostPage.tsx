@@ -35,6 +35,8 @@ interface TaskFormData {
   budget?: number;
   maxBids?: number;
   deadline?: string;
+  /** How long the job should take; providers plan their day with it. */
+  estimatedHours?: number;
   imageUrls?: string[];
 }
 
@@ -260,6 +262,7 @@ export const TaskPostPage: React.FC = () => {
         addressDetail: addressDetail.trim() || undefined,
         budget: data.budget ? Number(data.budget) : undefined,
         maxBids: data.maxBids ? Number(data.maxBids) : undefined,
+        estimatedHours: data.estimatedHours ? Number(data.estimatedHours) : undefined,
         streetName: data.streetName,
         siteAddress: `${data.streetName}, ${placeWard?.name || ''}`,
         siteLatitude: addressVerification.latitude,
@@ -539,6 +542,29 @@ export const TaskPostPage: React.FC = () => {
                         <span className="font-medium">Urgent tasks get priority</span>
                       </p>
                     </div>
+                    <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                      <ClockIcon className="w-5 h-5 text-blue-600" />
+                      How long will it take? (hours, optional)
+                    </label>
+                    <Input
+                      type="number"
+                      step={0.5}
+                      min={0.5}
+                      max={72}
+                      placeholder="e.g. 2"
+                      {...register('estimatedHours', {
+                        validate: (value) => {
+                          if (value === undefined || value === null || String(value) === '') return true;
+                          const hours = Number(value);
+                          return (hours >= 0.5 && hours <= 72) || 'Between 0.5 and 72 hours';
+                        },
+                      })}
+                      className="h-12 text-lg border-gray-200 focus:ring-2 focus:ring-blue-500"
+                    />
+                    {errors.estimatedHours && (
+                      <p className="text-sm text-red-600">{errors.estimatedHours.message}</p>
+                    )}
+                    <p className="text-xs text-gray-500">Left empty, a typical length for the category is used. Providers use it to fit your job into their day.</p>
                   </div>
                   </div>
 

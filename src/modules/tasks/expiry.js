@@ -4,8 +4,12 @@
 //
 // Fairness rule: when the bidding window closed before the deadline, the system
 // auto-assigns the best bid (see autoAssignExpiredBiddingTasks), so such a task
-// is not expired here. A requester who received bids but let the deadline pass
-// without assigning anyone gets one warning.
+// is not expired here.
+//
+// Expired with bids (client feedback 2026-12-04): the requester is reminded 24 hours
+// and 2 hours before the deadline while bids are waiting. If the deadline still
+// passes, the first time in 30 days is only a notice; a repeat within 30 days costs
+// one warning. Providers who bid are never penalised.
 const taskRepository = require('./repository');
 const notificationRepository = require('../notifications/repository');
 const warnings = require('../users/warnings');
@@ -13,6 +17,11 @@ const { evaluateTaskRisk } = require('./riskEvaluator');
 const { buildBudgetSuggestion } = require('../ai-integration/budgetEngine');
 
 const REPOST_DAYS = 5;
+const HOUR_MS = 3600000;
+/** Reminder stages: 1 = 24 hours before the deadline, 2 = 2 hours before. */
+const REMINDER_HOURS = [24, 2];
+/** A second expiry with ignored bids inside this window costs a warning. */
+const REPEAT_WINDOW_DAYS = 30;
 
 function willBeAutoAssigned(task) {
   return task.status === 'BIDDING' && task.biddingEndsAt && task.dueDate
@@ -39,18 +48,25 @@ async function expireOverdueOpenTasks({ logActivity, now = new Date() }) {
     });
 
     if (bidCount > 0) {
-      try {
-        await warnings.changeWarnings(task.createdById, {
-          change: 1,
-          reason: `Task "${task.title}" received ${bidCount} bid(s) but no provider was assigned before the deadline.`,
-          taskId: task.id,
-          now,
-        });
-      } catch {
-        // e.g. an admin-owned task: still expire it.
+      const since = new Date(now.getTime() - REPEAT_WINDOW_DAYS * 24 * HOUR_MS);
+      const earlier = await taskRepository.countRecentExpiredWithBids(task.createdById, since, task.id).catch(() => 0);
+      let warned = false;
+      if (earlier > 0) {
+        try {
+          await warnings.changeWarnings(task.createdById, {
+            change: 1,
+            reason: `Task "${task.title}" received ${bidCount} bid(s) but no provider was assigned before the deadline, again within ${REPEAT_WINDOW_DAYS} days.`,
+            taskId: task.id,
+            now,
+          });
+          warned = true;
+        } catch {
+          // e.g. an admin-owned task: still expire it.
+        }
       }
-      await notify(task.createdById,
-        `Your task "${task.title}" expired: ${bidCount} provider(s) bid but nobody was assigned before the deadline, so you received a warning. Open My Tasks to edit and repost it, then assign a provider before the new deadline.`,
+      await notify(task.createdById, warned
+        ? `Your task "${task.title}" expired: ${bidCount} provider(s) bid but nobody was assigned before the deadline, and this happened before within ${REPEAT_WINDOW_DAYS} days, so you received a warning. Open My Tasks to edit and repost it, then assign a provider before the new deadline.`
+        : `Your task "${task.title}" expired: ${bidCount} provider(s) bid but nobody was assigned before the deadline. This time it is only a notice; next time within ${REPEAT_WINDOW_DAYS} days it is a warning. Open My Tasks to edit and repost it.`,
         task.id);
       const providers = [...new Set(task.bids.map((bid) => bid.providerId))];
       for (const providerId of providers) {
@@ -65,11 +81,37 @@ async function expireOverdueOpenTasks({ logActivity, now = new Date() }) {
   return candidates.length;
 }
 
+/**
+ * Reminds requesters who have bids waiting to assign someone (or move the deadline)
+ * 24 hours and again 2 hours before the deadline. Each stage is sent once per deadline.
+ */
+async function remindUnassignedTasks({ now = new Date() } = {}) {
+  const horizon = new Date(now.getTime() + REMINDER_HOURS[0] * HOUR_MS);
+  const tasks = await taskRepository.listTasksNeedingAssignReminder(now, horizon);
+  let sent = 0;
+  for (const task of tasks) {
+    const hoursLeft = (new Date(task.dueDate).getTime() - now.getTime()) / HOUR_MS;
+    const stage = hoursLeft <= REMINDER_HOURS[1] ? 2 : 1;
+    if (task.assignReminderStage >= stage) continue;
+    if (!(await taskRepository.advanceAssignReminderStage(task.id, task.assignReminderStage, stage))) continue;
+    const bids = task._count?.bids ?? 0;
+    const left = hoursLeft < 1 ? 'less than an hour' : `about ${Math.round(hoursLeft)} hour(s)`;
+    await notify(task.createdById,
+      `"${task.title}" has ${bids} bid(s) waiting and the deadline is in ${left}. Choose a provider now, or edit the task to give more time. If the deadline passes without a choice, the task expires.`,
+      task.id);
+    sent += 1;
+  }
+  return sent;
+}
+
 // One run at a time; callers await the run already in progress.
 let running = null;
 function runExpiry(logActivity) {
   if (!running) {
-    running = expireOverdueOpenTasks({ logActivity }).catch(() => 0).finally(() => { running = null; });
+    running = remindUnassignedTasks().catch(() => 0)
+      .then(() => expireOverdueOpenTasks({ logActivity }))
+      .catch(() => 0)
+      .finally(() => { running = null; });
   }
   return running;
 }
@@ -125,10 +167,10 @@ function buildRepostSuggestions(task, { bidCount = 0, now = new Date() } = {}) {
   if (bidCount > 0) {
     suggestions.push({
       field: 'assign',
-      message: `You had ${bidCount} bid(s) last time. Pick a provider before the new deadline, or you will receive another warning.`,
+      message: `You had ${bidCount} bid(s) last time. Pick a provider before the new deadline: letting bids expire again within ${REPEAT_WINDOW_DAYS} days costs a warning.`,
     });
   }
   return suggestions;
 }
 
-module.exports = { runExpiry, expireOverdueOpenTasks, buildRepostSuggestions, willBeAutoAssigned, REPOST_DAYS };
+module.exports = { runExpiry, expireOverdueOpenTasks, remindUnassignedTasks, buildRepostSuggestions, willBeAutoAssigned, REPOST_DAYS };

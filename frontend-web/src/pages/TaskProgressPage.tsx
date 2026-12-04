@@ -1,3 +1,6 @@
+import { CompletionPin } from '../components/task/CompletionPin';
+import { TaskChat } from '../components/task/TaskChat';
+import { ProviderCancel } from '../components/task/ProviderCancel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { moneyStatusClasses, taskStatusClasses, taskStatusTone } from '../utils/statusColors';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -10,7 +13,6 @@ import {
   CloudArrowUpIcon,
   DocumentDuplicateIcon,
   ExclamationTriangleIcon,
-  PhoneIcon,
   ShieldExclamationIcon,
   UserCircleIcon,
 } from '@heroicons/react/24/outline';
@@ -20,7 +22,7 @@ import { Modal } from '../components/common/Modal';
 import { useAuthStore } from '../stores/auth.store';
 import { useTaskStore } from '../stores/task.store';
 import { api } from '../services/api';
-import { formatDate, formatRelativeTime, formatVnd } from '../utils';
+import { formatDate, formatDateTime, formatRelativeTime, formatVnd } from '../utils';
 import { uploadImageToCloudinary } from '../utils/cloudinaryUpload';
 import {
   AWAITING_DEPOSIT_MESSAGE,
@@ -319,10 +321,13 @@ export const TaskProgressPage: React.FC = () => {
       setProgressPercent('');
       setProofFiles([]);
       setMarkAsCompleted(false);
+      const paidWithPin = String(useTaskStore.getState().currentTask?.status) === 'PAID';
       toast.success(
-        markAsCompleted
-          ? 'Marked as completed. Waiting requester confirmation.'
-          : 'Progress update posted'
+        !markAsCompleted
+          ? 'Progress update posted'
+          : paidWithPin
+            ? 'Completed with the requester\'s PIN. Your payment has been released.'
+            : 'Marked as completed. Ask the requester for the completion PIN; if they do not respond within 24 hours, you are paid automatically.'
       );
     } catch (error: any) {
       const message = error?.response?.data?.message || error?.message || 'Failed to update progress';
@@ -490,6 +495,15 @@ export const TaskProgressPage: React.FC = () => {
             <ArrowLeftIcon className="w-5 h-5 mr-2" />
             Back to Task Detail
           </Button>
+
+          {id && ['IN_PROGRESS', 'PENDING_CONFIRMATION'].includes(currentTask.status) && (isOwner || isAssignedProvider) && (
+            <CompletionPin
+              taskId={id}
+              requester={isOwner}
+              awaitingConfirmation={currentTask.status === 'PENDING_CONFIRMATION'}
+              onCompleted={() => { void fetchTaskProgress(id); }}
+            />
+          )}
 
           <div className="rounded-3xl border border-slate-200 bg-white/90 backdrop-blur p-6 shadow-lg">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -730,26 +744,32 @@ export const TaskProgressPage: React.FC = () => {
                 <div className="rounded-xl border border-slate-200 p-4">
                   <p className="text-xs uppercase tracking-wide text-slate-500">Requester</p>
                   <p className="text-base font-semibold text-slate-900 mt-1">{requester?.name || 'Unknown'}</p>
-                  {requester?.phone && (
-                    <p className="text-sm text-slate-600 mt-1 flex items-center gap-2">
-                      <PhoneIcon className="w-4 h-4" />
-                      {requester.phone}
-                    </p>
-                  )}
                 </div>
 
                 <div className="rounded-xl border border-slate-200 p-4">
                   <p className="text-xs uppercase tracking-wide text-slate-500">Assigned Provider</p>
                   <p className="text-base font-semibold text-slate-900 mt-1">{provider?.name || 'Not assigned'}</p>
-                  {provider?.phone && (
-                    <p className="text-sm text-slate-600 mt-1 flex items-center gap-2">
-                      <PhoneIcon className="w-4 h-4" />
-                      {provider.phone}
-                    </p>
-                  )}
                 </div>
+
+                {(currentTask.scheduledStartAt || currentTask.estimatedHours) && (
+                  <div className="rounded-xl border border-slate-200 p-4">
+                    <p className="text-xs uppercase tracking-wide text-slate-500">Planned time</p>
+                    {currentTask.scheduledStartAt && (
+                      <p className="text-sm font-semibold text-slate-900 mt-1">Starts {formatDateTime(currentTask.scheduledStartAt)}</p>
+                    )}
+                    {currentTask.estimatedHours && (
+                      <p className="text-sm text-slate-600 mt-1">About {currentTask.estimatedHours} hour(s) of work</p>
+                    )}
+                  </div>
+                )}
+
+                {id && isAssignedProvider && currentTask.status === 'ASSIGNED' && taskProgressUpdates.length === 0 && (
+                  <ProviderCancel taskId={id} onCancelled={() => navigate('/provider-dashboard')} />
+                )}
               </div>
             </Card>
+
+            {id && currentTask.assignedProviderId && (isOwner || isAssignedProvider) && <TaskChat taskId={id} />}
 
             <Card className="p-6 border-0 shadow-lg">
               <h2 className="text-lg font-bold text-slate-900 mb-4">Subtask Checklist</h2>

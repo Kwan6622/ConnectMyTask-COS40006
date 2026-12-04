@@ -4,7 +4,6 @@ const requesterSelect = {
   id: true,
   name: true,
   email: true,
-  phone: true,
   profilePhotoUrl: true,
   rating: true,
 };
@@ -13,7 +12,6 @@ const providerSelect = {
   id: true,
   name: true,
   email: true,
-  phone: true,
   profilePhotoUrl: true,
   skills: true,
   providerProfile: {
@@ -285,6 +283,7 @@ async function repostTask(taskId, data) {
       ...data,
       status: 'OPEN',
       expiredAt: null,
+      assignReminderStage: 0,
       isOverdue: false,
       overdueNotifiedAt: null,
       biddingStartedAt: null,
@@ -382,6 +381,20 @@ async function listAssignedTasksForProvider(providerId) {
   });
 }
 
+/** Tasks reported done before `cutoff`, still unconfirmed, escrow held and no open dispute. */
+async function listTasksDueForAutoRelease(cutoff) {
+  return prisma.task.findMany({
+    where: {
+      status: 'PENDING_CONFIRMATION',
+      escrowStatus: 'HELD',
+      isDeleted: false,
+      activityLogs: { some: { action: 'PROGRESS_MARKED_COMPLETED', createdAt: { lte: cutoff } } },
+      disputes: { none: { status: { in: ['OPEN', 'UNDER_REVIEW'] } } },
+    },
+    select: { id: true },
+  });
+}
+
 async function listProgressUpdatesForTask(taskId) {
   return prisma.taskProgressUpdate.findMany({
     where: { taskId },
@@ -473,6 +486,8 @@ async function assignProviderFromBid(taskId, bidId) {
         escrowAmount: bid.price,
         escrowHeldAt: null,
         escrowReleasedAt: null,
+        scheduledStartAt: bid.proposedStartAt || null,
+        estimatedHours: bid.estimatedHours ?? task.estimatedHours ?? null,
       },
     });
     if (!claimed.count) {
@@ -566,6 +581,8 @@ async function autoAssignProviderFromBid(taskId, bidId) {
         escrowAmount: bid.price,
         escrowHeldAt: null,
         escrowReleasedAt: null,
+        scheduledStartAt: bid.proposedStartAt || null,
+        estimatedHours: bid.estimatedHours ?? task.estimatedHours ?? null,
       },
     });
     if (!claimed.count) return null;
@@ -717,8 +734,116 @@ async function listTaskActivity(taskId, limit = 100) {
   });
 }
 
+const scheduleSelect = {
+  id: true, title: true, status: true, category: true, location: true, dueDate: true,
+  estimatedHours: true, scheduledStartAt: true, siteLatitude: true, siteLongitude: true, locationId: true,
+};
+
+/** Jobs the provider has committed to and not finished: the slots their schedule is built from. */
+async function listProviderCommittedTasks(providerId) {
+  return prisma.task.findMany({
+    where: { assignedProviderId: providerId, isDeleted: false, status: { in: ['ASSIGNED', 'IN_PROGRESS'] } },
+    select: scheduleSelect,
+    orderBy: [{ scheduledStartAt: 'asc' }, { dueDate: 'asc' }],
+  });
+}
+
+/** Another task this provider is actively working on (IN_PROGRESS), if any. */
+async function findOtherTaskInProgress(providerId, excludeTaskId) {
+  return prisma.task.findFirst({
+    where: { assignedProviderId: providerId, isDeleted: false, status: 'IN_PROGRESS', id: { not: Number(excludeTaskId) } },
+    select: { id: true, title: true },
+  });
+}
+
+/** How many times the provider dropped an assigned job since `since`. */
+async function countProviderCancellations(providerId, since) {
+  return prisma.taskActivityLog.count({
+    where: { actorId: providerId, action: 'PROVIDER_CANCELLED', createdAt: { gte: since } },
+  });
+}
+
+/** The requester's tasks that expired with bids waiting since `since` (other than `excludeTaskId`). */
+async function countRecentExpiredWithBids(requesterId, since, excludeTaskId) {
+  return prisma.taskActivityLog.count({
+    where: {
+      action: 'TASK_EXPIRED',
+      createdAt: { gte: since },
+      taskId: { not: Number(excludeTaskId) },
+      task: { createdById: requesterId },
+      metadata: { path: ['bidCount'], gt: 0 },
+    },
+  });
+}
+
+/** Unassigned tasks with pending bids whose deadline falls within `horizon`, not yet reminded at the last stage. */
+async function listTasksNeedingAssignReminder(now, horizon) {
+  return prisma.task.findMany({
+    where: {
+      isDeleted: false,
+      assignedProviderId: null,
+      status: { in: ['OPEN', 'BIDDING'] },
+      dueDate: { gt: now, lte: horizon },
+      assignReminderStage: { lt: 2 },
+      bids: { some: { status: 'PENDING' } },
+    },
+    select: {
+      id: true, title: true, createdById: true, dueDate: true, assignReminderStage: true,
+      _count: { select: { bids: { where: { status: 'PENDING' } } } },
+    },
+  });
+}
+
+/** Moves the reminder counter forward once; false when another run already did. */
+async function advanceAssignReminderStage(taskId, fromStage, toStage) {
+  const result = await prisma.task.updateMany({
+    where: { id: taskId, assignReminderStage: fromStage },
+    data: { assignReminderStage: toStage },
+  });
+  return result.count > 0;
+}
+
+/**
+ * Provider dropped the job before starting: the task goes back on the market with the
+ * other bids reopened. The cancelling provider's bid is withdrawn so they cannot be picked again.
+ */
+async function reopenTaskAfterProviderCancel(taskId, providerId, reason) {
+  return prisma.$transaction(async (tx) => {
+    const otherBids = await tx.bid.count({ where: { taskId, providerId: { not: providerId }, status: 'REJECTED' } });
+    const claimed = await tx.task.updateMany({
+      where: { id: taskId, isDeleted: false, assignedProviderId: providerId, status: 'ASSIGNED' },
+      data: {
+        status: otherBids ? 'BIDDING' : 'OPEN',
+        assignedProviderId: null,
+        scheduledStartAt: null,
+        escrowStatus: 'NONE',
+        paymentStatus: 'UNPAID',
+        escrowAmount: null,
+        escrowHeldAt: null,
+        escrowReleasedAt: null,
+        biddingStartedAt: otherBids ? new Date() : null,
+        biddingEndsAt: null,
+        assignReminderStage: 0,
+        cancellationReason: reason,
+      },
+    });
+    if (!claimed.count) return null;
+    await tx.bid.updateMany({ where: { taskId, providerId }, data: { status: 'WITHDRAWN' } });
+    await tx.bid.updateMany({ where: { taskId, providerId: { not: providerId }, status: 'REJECTED' }, data: { status: 'PENDING' } });
+    return tx.task.findUnique({ where: { id: taskId } });
+  });
+}
+
 module.exports = {
+  listProviderCommittedTasks,
+  findOtherTaskInProgress,
+  countProviderCancellations,
+  countRecentExpiredWithBids,
+  listTasksNeedingAssignReminder,
+  advanceAssignReminderStage,
+  reopenTaskAfterProviderCancel,
   createTask,
+  listTasksDueForAutoRelease,
   listTasks,
   getProviderProfileByUserId,
   getUserHomeAddress,

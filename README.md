@@ -181,6 +181,14 @@ npm run ipad
 npm run ios
 ```
 
+#### Test Android background location sharing
+
+Background location sharing requires the **native Android app**; Expo Go and the web app do not support this foreground service. Use a physical Android device or emulator and set `EXPO_PUBLIC_API_URL` to an API address that device can reach before building (the computer's LAN IP for a physical device, or `http://10.0.2.2:4000/api` for an emulator). Rebuild and reinstall after changing the URL.
+
+From `frontend-mobile`, run `npm run android:native` with the device connected and USB debugging enabled. Sign in as the assigned provider, open an active task with funded escrow, and tap **Start sharing journey**. Grant foreground location, then select **Allow all the time** in Android's app location settings and allow notifications. The app displays an ongoing location-sharing notification while sharing; it can be dismissed when sharing is stopped in the app. Press Home to test in the background—do not force-stop the app. The requester should see the latest location update on the task map.
+
+The native service samples location every five seconds and uploads when at least 20 seconds have elapsed or the provider has moved 20 metres. Android and device power-management settings can affect background update timing. On Windows, if CMake/Ninja reports a filename/path longer than 260 characters, build from a shorter checkout path and rerun the native build.
+
 From project root, you can also use:
 
 ```bash
@@ -347,9 +355,10 @@ All routes are prefixed with `/api` unless noted.
 Tracking rules:
 
 - Only task participants can view tracking. The assigned provider can share GPS while the task is active and escrow is funded.
-- The mobile app samples GPS every five seconds and uploads after 20 seconds or 20 metres of movement. Sharing accuracy must be 100 metres or better.
+- The Android mobile app samples GPS every five seconds and uploads after at least 20 seconds or 20 metres of movement. Sharing accuracy must be 100 metres or better; Android power management may affect background update timing.
 - Arrival verification requires GPS accuracy of 100 metres or better and a distance within 100 metres of the task site. It expires after one hour.
 - The latest journey point stays in API memory for two minutes and is not saved as history. Verification evidence is stored separately.
+- Android background sharing runs as a foreground location service with an ongoing notification. The provider must opt in and grant background location permission; stopping sharing removes the notification.
 - Development mobile builds include labeled DEMO controls that start from the provider's current GPS fix and simulate 50 m moves; the API draws a driving route from the latest provider location to the saved requester pin using public OSRM. OSRM receives both coordinates, and its ETA does not include traffic. Production APIs reject DEMO updates.
 
 Example update body:
@@ -402,8 +411,9 @@ Flow:
 
 ### Task GPS Tracking
 
-- The web and mobile task maps poll the authenticated `GET /api/tracking/tasks/:taskId/latest` endpoint every five seconds.
-- Provider location is collected only while the assigned provider opts in from the mobile app with foreground location permission.
+- The web and mobile task maps poll the authenticated `GET /api/tracking/tasks/:taskId/latest` endpoint for the latest provider point.
+- On Android, the assigned provider can opt in to foreground-service location sharing, including while the app is in the background. Background sharing requires an Android native build and foreground plus background location permissions; it is not available in Expo Go.
+- Provider location updates are sent to `/api/tracking/update` only while the assigned provider has opted in and the task is active with funded escrow.
 - The requester-set task pin is loaded from the participant-only `GET /api/tracking/tasks/:taskId/site-location` endpoint.
 - Tracking map updates use HTTP polling. Socket.io is initialized by the backend but is not used for tracking location updates.
 - The API holds only the latest journey point in memory for up to two minutes; it does not store journey history in the database. The history endpoint returns an empty list. Persisted location-verification evidence is separate from journey tracking.
@@ -430,4 +440,4 @@ You can then point:
 
 - **Frontend (React)** at `http://localhost:4000/api/...`
 - **AI Service (FastAPI)** at the host / network name you configure in `AI_SERVICE_URL`
-- **Mobile app** at the backend API URL; the assigned provider's app sends authenticated foreground GPS updates to `/api/tracking/update`.
+- **Mobile app** at the backend API URL; the assigned provider's app sends authenticated GPS updates to `/api/tracking/update` while sharing is enabled.

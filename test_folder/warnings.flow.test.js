@@ -125,18 +125,28 @@ describe('E Expired tasks', () => {
     assert.ok(!suggested.body.some((t) => t.id === task.id), 'not suggested either');
   });
 
-  test('E2 bids received but nobody assigned before the deadline: EXPIRED and +1 warning for the requester', async () => {
+  test('E2 bids ignored until the deadline: EXPIRED; first time a notice, a repeat within 30 days +1 warning', async () => {
     const requester = await p.signup('CLIENT');
     const provider = await p.signup('PROVIDER');
-    const task = (await p.api('POST', '/api/tasks', { token: requester.token, body: p.taskPayload() })).body;
-    assert.equal((await p.api('POST', `/api/tasks/${task.id}/bids`, { token: provider.token, body: { amount: 600000 } })).status, 201);
-    pastDue(task); // deadline passed while the 24 h bidding window was still open
-    await browseIds(provider.token);
-    assert.equal(p.dbTask(task.id).status, 'EXPIRED');
-    assert.equal(user(requester.id).warningCount, 1);
-    assert.match(p.store.warnings.find((w) => w.userId === requester.id).reason, /received 1 bid\(s\) but no provider was assigned/);
-    assert.ok(p.store.bids.filter((b) => b.taskId === task.id).every((b) => b.status === 'REJECTED'), 'bids closed');
+    const expireWithBid = async (title) => {
+      const task = (await p.api('POST', '/api/tasks', { token: requester.token, body: p.taskPayload({ title }) })).body;
+      assert.equal((await p.api('POST', `/api/tasks/${task.id}/bids`, { token: provider.token, body: { amount: 600000 } })).status, 201);
+      pastDue(task); // deadline passed while the 24 h bidding window was still open
+      await browseIds(provider.token);
+      assert.equal(p.dbTask(task.id).status, 'EXPIRED');
+      assert.ok(p.store.bids.filter((b) => b.taskId === task.id).every((b) => b.status === 'REJECTED'), 'bids closed');
+      return task;
+    };
+
+    await expireWithBid('Fix leaking kitchen sink first time');
+    assert.equal(user(requester.id).warningCount || 0, 0, 'first time: notice only');
+    assert.ok(notes(requester.id).some((m) => /only a notice/.test(m)));
     assert.ok(notes(provider.id).some((m) => /expired before the requester assigned anyone/.test(m)));
+
+    await expireWithBid('Fix leaking kitchen sink second time');
+    assert.equal(user(requester.id).warningCount, 1, 'repeat within 30 days: warning');
+    assert.match(p.store.warnings.find((w) => w.userId === requester.id).reason, /received 1 bid\(s\) but no provider was assigned/);
+    assert.equal(user(provider.id).warningCount || 0, 0, 'bidders are never penalised');
   });
 
   test('E3 a task whose bidding window closed before the deadline is left to auto-assign: not expired, no warning', async () => {
