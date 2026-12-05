@@ -380,7 +380,9 @@ function buildBudgetSuggestion(payload, aiRecommendation) {
   }
 
   if (aiRecommendation && Number.isFinite(aiRecommendation.suggestedPrice)) {
-    const aiVnd = Math.max(100000, aiRecommendation.suggestedPrice * 26000);
+    // AI service >= 1.1 answers in VND; older builds answered in SGD.
+    const aiIsVnd = String(aiRecommendation.currency || aiRecommendation.meta?.currency || '').toUpperCase() === 'VND';
+    const aiVnd = Math.max(100000, aiRecommendation.suggestedPrice * (aiIsVnd ? 1 : 26000));
     const ruleMid = (min + max) / 2;
     const blendedMid = ruleMid * 0.8 + aiVnd * 0.2;
     const spread = Math.max(60000, (max - min) * 0.6);

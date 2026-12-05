@@ -2,33 +2,73 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import hmac
+import os
 import random
 import re
+import warnings
 from typing import Any
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 import joblib
 import numpy as np
+import sklearn
+
+from fraud import RULES_VERSION as FRAUD_RULES_VERSION, SIGNALS_VERSION as FRAUD_SIGNALS_VERSION, router as fraud_router, set_price_estimator
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.decomposition import TruncatedSVD
 from sklearn.pipeline import make_pipeline
 
 
+SERVICE_VERSION = "1.3.0"
+
+
+def _load_dotenv(path: Path) -> None:
+    """Read KEY=VALUE lines from ai-service/.env without overriding real env vars."""
+    if not path.exists():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_dotenv(Path(__file__).resolve().parent / ".env")
+
+# Shared secret the Node backend sends in X-AI-Key. Empty = no check (local dev only).
+AI_SERVICE_KEY = os.environ.get("AI_SERVICE_KEY", "").strip()
+# The model is trained on Singapore (SGD) prices. Vietnamese labour costs much less than
+# the exchange rate implies, so SGD is mapped to VND by a market factor, not the FX rate.
+# 7500 was fitted against the backend's VND rule engine on typical tasks.
+VND_PER_SGD_MARKET = float(os.environ.get("VND_PER_SGD_MARKET", "7500"))
+MIN_PRICE_VND = 50_000
+# Browsers never call this service (only the backend does), so CORS is off unless listed.
+CORS_ORIGINS = [o.strip() for o in os.environ.get("AI_CORS_ORIGINS", "").split(",") if o.strip()]
+
 app = FastAPI(
     title="ConnectMyTask Budget AI",
     description="Title-first, subtype-aware AI budget suggestion service for ConnectMyTask.",
+    version=SERVICE_VERSION,
 )
 
-# Add this block to allow the frontend to communicate with the API
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # Allows all origins (good for local testing)
-    allow_credentials=True,
-    allow_methods=["*"],  # Allows all methods (POST, GET, etc.)
-    allow_headers=["*"],
-)
+if CORS_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ORIGINS,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "X-AI-Key"],
+    )
+
+
+def require_api_key(x_ai_key: str | None = Header(default=None)) -> None:
+    if not AI_SERVICE_KEY:
+        return
+    if not x_ai_key or not hmac.compare_digest(x_ai_key, AI_SERVICE_KEY):
+        raise HTTPException(status_code=401, detail="Missing or invalid X-AI-Key")
 
 
 class TaskInput(BaseModel):
@@ -510,11 +550,20 @@ def load_model_bundle() -> dict[str, Any]:
     bundle_path = model_dir / "pricing_bundle.pkl"
     if bundle_path.exists():
         try:
-            bundle = joblib.load(bundle_path)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                bundle = joblib.load(bundle_path)
+            # The bundle was pickled with scikit-learn 1.3.0; 1.3.x loads it fine but warns.
+            trained_with = {
+                str(w.message).split("from version ")[1].split(" ")[0]
+                for w in caught
+                if "from version " in str(w.message)
+            }
             if isinstance(bundle, dict) and "text_processor" in bundle:
                 if "gbr" in bundle and "rf" in bundle:
                     bundle["mode"] = "pretrained_lsa_ensemble"
                     bundle.setdefault("model_name", "LSA GradientBoosting + RandomForest")
+                    bundle["trained_with_sklearn"] = sorted(trained_with)[0] if trained_with else sklearn.__version__
                     return bundle
         except Exception:
             pass
@@ -526,6 +575,8 @@ def startup() -> None:
     global MODEL_BUNDLE
     MODEL_BUNDLE = load_model_bundle()
     print(f"AI model initialized in mode: {MODEL_BUNDLE.get('mode', 'unknown')}, model={MODEL_BUNDLE.get('model_name', 'unknown')}")
+    if not AI_SERVICE_KEY:
+        print("WARNING: AI_SERVICE_KEY is not set; prediction endpoints accept requests without X-AI-Key.")
 
 
 def ml_predict_sgd(context: ParsedContext) -> float:
@@ -563,14 +614,24 @@ def confidence_score(context: ParsedContext, rule_value: float, ml_value: float)
     return float(max(0.52, min(0.98, conf)))
 
 
-def build_explanation(context: ParsedContext, min_sgd: int, max_sgd: int) -> str:
+def to_vnd(value_sgd: float) -> int:
+    # Round to the nearest 10,000 VND, like the backend rule engine.
+    vnd = max(MIN_PRICE_VND, value_sgd * VND_PER_SGD_MARKET)
+    return int(round(vnd / 10_000) * 10_000)
+
+
+def format_vnd(value: int) -> str:
+    return f"{value:,}".replace(",", ".") + " VND"
+
+
+def build_explanation(context: ParsedContext, min_vnd: int, max_vnd: int) -> str:
     subtype = context.subtype.lower().replace("_", " ")
     complexity_label = "high" if context.complexity_score >= 0.8 else "moderate" if context.complexity_score >= 0.55 else "light"
     urgency_label = "urgent" if context.is_urgent_flag else "normal urgency"
     return (
         f"Suggested based on {subtype} inferred from the title/description, "
         f"{complexity_label} complexity, {urgency_label}, and scope/location signals. "
-        f"Estimated range {min_sgd} - {max_sgd} SGD."
+        f"Estimated range {format_vnd(min_vnd)} - {format_vnd(max_vnd)}."
     )
 
 
@@ -590,7 +651,11 @@ def predict_budget(context: ParsedContext) -> dict[str, Any]:
     max_sgd = to_sgd_round(blended * (1.0 + spread_ratio))
     suggested = to_sgd_round((min_sgd + max_sgd) / 2)
 
-    explanation = build_explanation(context, min_sgd, max_sgd)
+    min_vnd = to_vnd(min_sgd)
+    max_vnd = to_vnd(max_sgd)
+    suggested_vnd = int(round((min_vnd + max_vnd) / 2 / 10_000) * 10_000)
+
+    explanation = build_explanation(context, min_vnd, max_vnd)
 
     factors = {
         "top_level_category": context.category,
@@ -606,22 +671,24 @@ def predict_budget(context: ParsedContext) -> dict[str, Any]:
     }
 
     return {
-        "suggestedPrice": int(suggested),
-        "minPrice": int(min_sgd),
-        "maxPrice": int(max_sgd),
-        "currency": "SGD",
+        "suggestedPrice": suggested_vnd,
+        "minPrice": min_vnd,
+        "maxPrice": max_vnd,
+        "currency": "VND",
+        # Raw model output before the market conversion, for debugging and retraining.
+        "sgdEstimate": {"min": int(min_sgd), "suggested": int(suggested), "max": int(max_sgd)},
         "confidenceScore": round(conf, 2),
         "explanation": explanation,
         "detectedSubtype": context.subtype,
         "factorsUsed": factors,
         # Backward-compatible aliases used by current web/backend
-        "ai_suggested_price": int(suggested),
-        "price_band_min": int(min_sgd),
-        "price_band_max": int(max_sgd),
+        "ai_suggested_price": suggested_vnd,
+        "price_band_min": min_vnd,
+        "price_band_max": max_vnd,
         "rationale": explanation,
         "detected_subtype": context.subtype,
         "factors_used": factors,
-        "rule_based_price": int(to_sgd_round(rule_sgd)),
+        "rule_based_price": to_vnd(rule_sgd),
         "model_mode": MODEL_BUNDLE.get("mode") if MODEL_BUNDLE else "rule_only",
         "model_name": MODEL_BUNDLE.get("model_name") if MODEL_BUNDLE else "rule_only",
     }
@@ -649,7 +716,44 @@ def resolve_payload(task: TaskInput) -> ParsedContext:
     )
 
 
-@app.post("/predict-price")
+def model_info() -> dict[str, Any]:
+    return {
+        "mode": MODEL_BUNDLE.get("mode") if MODEL_BUNDLE else "rule_only",
+        "name": MODEL_BUNDLE.get("model_name") if MODEL_BUNDLE else "rule_only",
+        "trainedWithSklearn": MODEL_BUNDLE.get("trained_with_sklearn") if MODEL_BUNDLE else None,
+        "sklearn": sklearn.__version__,
+    }
+
+
+def estimate_vnd_band(category: str, title: str, description: str, location: str) -> dict[str, Any]:
+    pred = predict_budget(parse_task_context(
+        category=category, title=title, description=description, location=location, urgency="",
+    ))
+    return {"min": pred["minPrice"], "max": pred["maxPrice"], "suggested": pred["suggestedPrice"],
+            "confidence": pred["confidenceScore"], "subtype": pred["detectedSubtype"]}
+
+
+set_price_estimator(estimate_vnd_band)
+app.include_router(fraud_router, dependencies=[Depends(require_api_key)])
+
+
+@app.get("/health")
+def health() -> dict[str, Any]:
+    # Public on purpose (Docker/uptime checks); reveals no data.
+    return {
+        "status": "ok" if MODEL_BUNDLE else "starting",
+        "service": "connectmytask-ai",
+        "version": SERVICE_VERSION,
+        "model": model_info(),
+        "fraudRules": FRAUD_RULES_VERSION,
+        "fraudSignals": FRAUD_SIGNALS_VERSION,
+        "currency": "VND",
+        "vndPerSgdMarket": VND_PER_SGD_MARKET,
+        "authRequired": bool(AI_SERVICE_KEY),
+    }
+
+
+@app.post("/predict-price", dependencies=[Depends(require_api_key)])
 def predict_price(task: TaskInput) -> dict[str, Any]:
     try:
         context = resolve_payload(task)
@@ -658,7 +762,8 @@ def predict_price(task: TaskInput) -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Prediction failed: {error}") from error
 
 
-@app.post("/recommend")
+@app.post("/v1/pricing/estimate", dependencies=[Depends(require_api_key)])
+@app.post("/recommend", dependencies=[Depends(require_api_key)])
 def recommend(task: RecommendInput) -> dict[str, Any]:
     try:
         context = parse_task_context(
@@ -681,6 +786,8 @@ def recommend(task: RecommendInput) -> dict[str, Any]:
             "detectedSubtype": pred["detectedSubtype"],
             "factorsUsed": pred["factorsUsed"],
             "recommendedProviders": [],
+            "sgdEstimate": pred["sgdEstimate"],
+            "model": {**model_info(), "version": SERVICE_VERSION},
             # Backward-compatible meta block
             "meta": {
                 "mappedCategory": context.category,

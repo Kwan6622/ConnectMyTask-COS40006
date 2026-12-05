@@ -8,6 +8,9 @@ import { Input } from '../../components/common/Input';
 import { api } from '../../services/api';
 import { formatVnd } from '../../utils';
 import toast from 'react-hot-toast';
+import { DisputeSettlement } from '../../components/task/DisputeSettlement';
+import { asApiError } from '../../utils/apiError';
+import type { AdminCertificate, AdminDisputeRow, AdminFeeSettings, AdminPayment, AdminStats, AdminSupportTicket, AdminTask, AdminUser, AdminWarningEntry } from '../../types/admin';
 
 type AdminTab = 'overview' | 'users' | 'tasks' | 'certificates' | 'payments' | 'fees' | 'disputes' | 'support';
 
@@ -15,19 +18,19 @@ export const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuthStore();
   const [tab, setTab] = useState<AdminTab>('overview');
-  const [stats, setStats] = useState<any | null>(null);
-  const [tasks, setTasks] = useState<any[]>([]);
-  const [suspiciousTasks, setSuspiciousTasks] = useState<any[]>([]);
-  const [certificates, setCertificates] = useState<any[]>([]);
-  const [payments, setPayments] = useState<any[]>([]);
-  const [users, setUsers] = useState<any[]>([]);
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [tasks, setTasks] = useState<AdminTask[]>([]);
+  const [suspiciousTasks, setSuspiciousTasks] = useState<AdminTask[]>([]);
+  const [certificates, setCertificates] = useState<AdminCertificate[]>([]);
+  const [payments, setPayments] = useState<AdminPayment[]>([]);
+  const [users, setUsers] = useState<AdminUser[]>([]);
   // Users tab filters: name/email search, role and city.
   const [userSearch, setUserSearch] = useState('');
   const [userRole, setUserRole] = useState('ALL');
   const [userCity, setUserCity] = useState('ALL');
-  const [disputes, setDisputes] = useState<any[]>([]);
-  const [supportTickets, setSupportTickets] = useState<any[]>([]);
-  const [feeSettings, setFeeSettings] = useState<any | null>(null);
+  const [disputes, setDisputes] = useState<AdminDisputeRow[]>([]);
+  const [supportTickets, setSupportTickets] = useState<AdminSupportTicket[]>([]);
+  const [feeSettings, setFeeSettings] = useState<AdminFeeSettings | null>(null);
   const [feeType, setFeeType] = useState<'PERCENTAGE' | 'FIXED'>('PERCENTAGE');
   const [feeValue, setFeeValue] = useState('20');
   const [feeActive, setFeeActive] = useState(true);
@@ -76,7 +79,8 @@ export const AdminDashboard: React.FC = () => {
       }
       const failedCount = results.filter((result) => result.status === 'rejected').length;
       if (failedCount) setLoadError(`${failedCount} admin section${failedCount === 1 ? '' : 's'} could not be loaded. Available sections remain usable.`);
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || 'Failed to load admin data';
       setLoadError(message);
       toast.error(message);
@@ -145,7 +149,8 @@ export const AdminDashboard: React.FC = () => {
       const { data } = await api.admin.deleteTask(taskId, reason.trim());
       toast.success(`Task removed. The requester${data?.closedBids ? ` and ${data.closedBids} bidder(s)` : ''} were notified.`);
       loadAdminData();
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to delete task');
     }
   };
@@ -155,7 +160,8 @@ export const AdminDashboard: React.FC = () => {
       await api.admin.reviewTask(taskId);
       toast.success('Task marked as reviewed');
       loadAdminData();
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to review task');
     }
   };
@@ -169,7 +175,8 @@ export const AdminDashboard: React.FC = () => {
       }
       toast.success(`Certificate ${action}d`);
       loadAdminData();
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to update certificate');
     }
   };
@@ -180,12 +187,13 @@ export const AdminDashboard: React.FC = () => {
       await api.admin.releasePayment(paymentId);
       toast.success('Escrow released');
       loadAdminData();
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to release escrow');
     }
   };
 
-  const handleUserStatus = async (target: any) => {
+  const handleUserStatus = async (target: AdminUser) => {
     const nextStatus = ['SUSPENDED', 'LOCKED'].includes(target.status) ? 'ACTIVE' : 'SUSPENDED';
     const question = target.status === 'LOCKED'
       ? `Reactivate ${target.email} now? The lock ends and the warnings reset to 0.`
@@ -195,14 +203,15 @@ export const AdminDashboard: React.FC = () => {
       await api.admin.updateUserStatus(target.id, nextStatus);
       toast.success(`User is now ${nextStatus.toLowerCase()}`);
       await loadAdminData();
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to update user status');
     }
   };
 
   // Warnings: 3 lock the account for 3 days.
-  const [warningHistory, setWarningHistory] = useState<Record<string, any[]>>({});
-  const handleWarning = async (target: any, change: 1 | -1) => {
+  const [warningHistory, setWarningHistory] = useState<Record<string, AdminWarningEntry[]>>({});
+  const handleWarning = async (target: AdminUser, change: 1 | -1) => {
     const reason = window.prompt(change > 0
       ? `Reason for warning ${target.email} (shown to the user):`
       : `Reason for removing a warning from ${target.email}:`);
@@ -217,11 +226,12 @@ export const AdminDashboard: React.FC = () => {
         : `${target.email} now has ${data.warningCount}/3 warnings`);
       setWarningHistory((current) => { const next = { ...current }; delete next[String(target.id)]; return next; });
       await loadAdminData();
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to change warnings');
     }
   };
-  const toggleWarningHistory = async (target: any) => {
+  const toggleWarningHistory = async (target: AdminUser) => {
     const key = String(target.id);
     if (warningHistory[key]) {
       setWarningHistory((current) => { const next = { ...current }; delete next[key]; return next; });
@@ -230,30 +240,33 @@ export const AdminDashboard: React.FC = () => {
     try {
       const { data } = await api.admin.getUserWarnings(target.id);
       setWarningHistory((current) => ({ ...current, [key]: data.warnings || [] }));
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to load warnings');
     }
   };
 
-  const handleDispute = async (dispute: any, status: 'UNDER_REVIEW' | 'CLOSED') => {
+  const handleDispute = async (dispute: AdminDisputeRow, status: 'UNDER_REVIEW' | 'CLOSED') => {
     if (!window.confirm(`Set dispute #${dispute.id} to ${status}? No payment override will be performed.`)) return;
     try {
       await api.admin.reviewDispute(dispute.taskId, dispute.id, { status, action: 'NONE' });
       toast.success('Dispute updated');
       await loadAdminData();
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to update dispute');
     }
   };
 
-  const handleTaskStatus = async (task: any, status: string) => {
+  const handleTaskStatus = async (task: AdminTask, status: string) => {
     const reason = window.prompt(`Reason for changing ${task.status} to ${status}:`)?.trim();
     if (!reason) return;
     try {
       await api.admin.updateTaskStatus(task.id, { status, reason });
       toast.success('Task status updated and audited');
       await loadAdminData();
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to update task status');
     }
   };
@@ -274,7 +287,8 @@ export const AdminDashboard: React.FC = () => {
       setFeeReason('');
       toast.success('Platform fee updated for future deposits');
       await loadAdminData();
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to update platform fee');
     }
   };
@@ -302,7 +316,7 @@ export const AdminDashboard: React.FC = () => {
         <div className="flex gap-2 mb-6 flex-wrap">
           {tabs.map((item) => {
             // Items still needing action on this tab (locked users, unreviewed flags, pending certificates, ...).
-            const pending = Number((stats?.attention as Record<string, number> | undefined)?.[item.id] || 0);
+            const pending = Number(stats?.attention?.[item.id] || 0);
             return (
               <div key={item.id} className="relative">
                 <Button variant={tab === item.id ? 'default' : 'outline'} onClick={() => setTab(item.id)}>
@@ -384,8 +398,9 @@ export const AdminDashboard: React.FC = () => {
                     <p className="text-sm text-gray-600">{item.email}</p>
                     <p className="text-xs text-gray-500">Status: {item.status} · Created tasks: {item._count?.tasksCreated || 0} · Disputes: {item._count?.disputesOpened || 0}</p>
                     <p className="text-xs text-gray-600 mt-1">
-                      {item.location || 'No city set'} ·{' '}
-                      {item.ratingCount > 0
+                      {item.location || 'No city set'}
+                      {String(item.role).toUpperCase() !== 'PROVIDER' ? null : ' · '}
+                      {String(item.role).toUpperCase() !== 'PROVIDER' ? null : item.ratingCount > 0
                         ? <span className="font-semibold text-amber-600">★ {Number(item.averageRating).toFixed(1)} <span className="font-normal text-gray-500">({item.ratingCount} rating{item.ratingCount === 1 ? '' : 's'})</span></span>
                         : <span className="text-gray-500">No ratings yet</span>}
                     </p>
@@ -394,7 +409,7 @@ export const AdminDashboard: React.FC = () => {
                         {item.verifiedDocuments?.length > 0 ? (
                           <span className="flex flex-wrap items-center gap-1">
                             <span className="text-gray-500">Verified documents:</span>
-                            {item.verifiedDocuments.map((doc: any) => (
+                            {item.verifiedDocuments.map((doc) => (
                               <a
                                 key={doc.id}
                                 href={doc.fileUrl}
@@ -433,7 +448,7 @@ export const AdminDashboard: React.FC = () => {
                         <p className="text-gray-500">No warnings yet.</p>
                       ) : (
                         <ul className="space-y-1">
-                          {warningHistory[String(item.id)].map((entry: any) => (
+                          {warningHistory[String(item.id)].map((entry) => (
                             <li key={entry.id} className="flex flex-wrap justify-between gap-2">
                               <span>
                                 <span className={entry.change > 0 ? 'font-semibold text-red-700' : 'font-semibold text-green-700'}>
@@ -609,7 +624,7 @@ export const AdminDashboard: React.FC = () => {
             <Button className="mt-3" onClick={handleFeeUpdate} disabled={Boolean(feeSettings?.migrationRequired)}>Save for future deposits</Button>
             <div className="mt-5 space-y-2">
               <p className="text-sm font-semibold">Recent audit history</p>
-              {(feeSettings?.audits || []).map((audit: any) => <p key={audit.id} className="text-xs text-gray-600">{new Date(audit.createdAt).toLocaleString()} · {audit.changedBy?.name || 'Admin'} · {audit.reason}</p>)}
+              {(feeSettings?.audits || []).map((audit) => <p key={audit.id} className="text-xs text-gray-600">{new Date(audit.createdAt).toLocaleString()} · {audit.changedBy?.name || 'Admin'} · {audit.reason}</p>)}
               {(feeSettings?.audits || []).length === 0 && <p className="text-xs text-gray-500">No persisted changes yet.</p>}
             </div>
           </Card>
@@ -624,7 +639,9 @@ export const AdminDashboard: React.FC = () => {
                   <p className="font-semibold">{dispute.task?.title || `Task #${dispute.taskId}`}</p>
                   <p className="text-sm text-gray-700">{dispute.reason}: {dispute.description || 'No description'}</p>
                   <p className="text-xs text-gray-500">Status: {dispute.status} · Escrow: {dispute.task?.escrowStatus || 'NONE'} · Opened by: {dispute.openedBy?.name || '-'}</p>
-                  {['OPEN', 'UNDER_REVIEW'].includes(dispute.status) && <div className="flex gap-2 mt-2"><Button variant="outline" onClick={() => handleDispute(dispute, 'UNDER_REVIEW')}>Review</Button><Button variant="outline" onClick={() => handleDispute(dispute, 'CLOSED')}>Close (no settlement)</Button></div>}
+                  {dispute.adminNote && !['OPEN', 'UNDER_REVIEW'].includes(dispute.status) && <p className="text-xs text-indigo-700 mt-1">Decision: {dispute.adminNote}</p>}
+                  {['OPEN', 'UNDER_REVIEW'].includes(dispute.status) && <div className="flex gap-2 mt-2"><Button variant="outline" onClick={() => handleDispute(dispute, 'UNDER_REVIEW')}>Mark under review</Button><Button variant="outline" onClick={() => handleDispute(dispute, 'CLOSED')}>Close (no settlement)</Button></div>}
+                  {['OPEN', 'UNDER_REVIEW'].includes(dispute.status) && dispute.task?.status === 'DISPUTED' && <DisputeSettlement dispute={dispute} onDone={() => void loadAdminData()} />}
                 </div>
               ))}
               {disputes.length === 0 && <p className="text-sm text-gray-500">No disputes.</p>}

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { moneyStatusClasses, taskStatusTone } from '../utils/statusColors';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
   ArrowTrendingUpIcon,
@@ -29,6 +29,8 @@ import {
   LOCATION_VERIFICATION_MESSAGE,
   useTaskLocationVerification,
 } from '../hooks/useTaskLocationVerification';
+import { asApiError } from '../utils/apiError';
+import type { Bid } from '../types';
 
 function formatStatus(status: string) {
   if (status === 'POSTED') return 'OPEN';
@@ -67,14 +69,13 @@ export const TaskDetailPage: React.FC = () => {
   const [isCancellingTask, setIsCancellingTask] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
-  const [requesterRatingSummary, setRequesterRatingSummary] = useState<{ averageRating: number; totalReviews: number } | null>(null);
   const [providerRatingSummary, setProviderRatingSummary] = useState<{ averageRating: number; totalReviews: number } | null>(null);
   const [myRatingStatus, setMyRatingStatus] = useState<{ canRate: boolean; hasRated: boolean; toUserId?: number; reason?: string } | null>(null);
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [reviewScore, setReviewScore] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
-  const [taskBids, setTaskBids] = useState<any[]>([]);
+  const [taskBids, setTaskBids] = useState<Bid[]>([]);
   const [bidSort, setBidSort] = useState('NEWEST');
 
   const userRole = String(user?.role || '').toUpperCase();
@@ -109,22 +110,7 @@ export const TaskDetailPage: React.FC = () => {
 
   useEffect(() => {
     if (!currentTask) return;
-    const requesterId = currentTask.createdById || currentTask.clientId;
     const providerId = currentTask.assignedProviderId;
-
-    if (requesterId) {
-      api.ratings
-        .getUserRatings(requesterId)
-        .then((response) => {
-          setRequesterRatingSummary({
-            averageRating: Number(response.data?.averageRating || 0),
-            totalReviews: Number(response.data?.totalReviews || 0),
-          });
-        })
-        .catch(() => setRequesterRatingSummary(null));
-    } else {
-      setRequesterRatingSummary(null);
-    }
 
     if (providerId) {
       api.ratings
@@ -178,7 +164,8 @@ export const TaskDetailPage: React.FC = () => {
           fetchTaskById(id);
           setSearchParams({}, { replace: true });
         })
-        .catch((error: any) => {
+        .catch((caught: unknown) => {
+          const error = asApiError(caught);
           const message =
             error?.response?.data?.message || error?.message || 'Payment confirmation failed';
           toast.error(message);
@@ -297,7 +284,8 @@ export const TaskDetailPage: React.FC = () => {
       setBidStart('');
       setBidHours('');
       toast.success('Bid submitted successfully');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to submit bid';
       toast.error(message);
     } finally {
@@ -310,7 +298,8 @@ export const TaskDetailPage: React.FC = () => {
     try {
       await assignProvider(String(task.id), bidId);
       toast.success('Provider assigned successfully');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to assign provider';
       toast.error(message);
     } finally {
@@ -337,13 +326,6 @@ export const TaskDetailPage: React.FC = () => {
       setMyRatingStatus((prev) => (prev ? { ...prev, hasRated: true } : prev));
       const response = await api.ratings.getMyTaskRatingStatus(id);
       setMyRatingStatus(response.data || null);
-      if (currentTask?.createdById) {
-        const requesterResponse = await api.ratings.getUserRatings(currentTask.createdById);
-        setRequesterRatingSummary({
-          averageRating: Number(requesterResponse.data?.averageRating || 0),
-          totalReviews: Number(requesterResponse.data?.totalReviews || 0),
-        });
-      }
       if (currentTask?.assignedProviderId) {
         const providerResponse = await api.ratings.getUserRatings(currentTask.assignedProviderId);
         setProviderRatingSummary({
@@ -351,7 +333,8 @@ export const TaskDetailPage: React.FC = () => {
           totalReviews: Number(providerResponse.data?.totalReviews || 0),
         });
       }
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to submit review';
       toast.error(message);
     } finally {
@@ -373,7 +356,8 @@ export const TaskDetailPage: React.FC = () => {
       const paymentUrl = response.data?.paymentUrl;
       if (!paymentUrl) throw new Error('No payment URL returned');
       window.location.href = paymentUrl;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to start payment';
       toast.error(message);
       setIsProcessingPayment(false);
@@ -396,7 +380,8 @@ export const TaskDetailPage: React.FC = () => {
       if (!paymentUrl && response.data?.status === 'SUCCESS') { await fetchTaskById(String(task.id)); setIsDepositingEscrow(false); return; }
       if (!paymentUrl) throw new Error('No payment URL returned');
       window.location.href = paymentUrl;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to create escrow deposit';
       toast.error(message);
       setIsDepositingEscrow(false);
@@ -412,7 +397,8 @@ export const TaskDetailPage: React.FC = () => {
         await saveTask(String(task.id));
         toast.success('Task saved');
       }
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to update saved task';
       toast.error(message);
     }
@@ -439,7 +425,8 @@ export const TaskDetailPage: React.FC = () => {
       toast.success('Task canceled successfully');
       setShowCancelModal(false);
       setCancelReason('');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to cancel task';
       toast.error(message);
     } finally {
@@ -621,16 +608,13 @@ export const TaskDetailPage: React.FC = () => {
                   </div>
                 )}
                 <div>
-                  <p className="font-semibold text-dark-900 text-lg">{requester?.fullName || requester?.name || 'Anonymous'}</p>
-                  <div className="flex items-center gap-1 mt-2">
-                    <StarIcon className="w-4 h-4 fill-yellow-400 text-yellow-400" />
-                    <span className="text-sm text-dark-700 font-semibold">
-                      {(requesterRatingSummary?.averageRating ?? requester?.rating ?? 0).toFixed(1)}
-                    </span>
-                    <span className="text-sm text-dark-500">
-                      ({requesterRatingSummary?.totalReviews ?? 0} reviews)
-                    </span>
-                  </div>
+                  <p className="font-semibold text-dark-900 text-lg">
+                    {user && (task.createdById || task.clientId) ? (
+                      <Link to={`/users/${task.createdById || task.clientId}`} className="hover:text-primary-600 hover:underline">
+                        {requester?.fullName || requester?.name || 'Anonymous'}
+                      </Link>
+                    ) : (requester?.fullName || requester?.name || 'Anonymous')}
+                  </p>
                 </div>
               </div>
             </Card>
@@ -660,9 +644,13 @@ export const TaskDetailPage: React.FC = () => {
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div>
                             <p className="font-semibold text-dark-900">
-                              {bid.provider?.fullName || bid.provider?.name || 'Provider'}
+                              {bid.providerId ? (
+                                <Link to={`/users/${bid.providerId}`} className="hover:text-primary-600 hover:underline" title="View provider profile">
+                                  {bid.provider?.fullName || bid.provider?.name || 'Provider'}
+                                </Link>
+                              ) : (bid.provider?.fullName || bid.provider?.name || 'Provider')}
                             </p>
-                            <p className="text-sm text-dark-600">Your Offer: {formatVnd(Number((bid as any).price ?? bid.amount ?? 0))}</p>
+                            <p className="text-sm text-dark-600">Your Offer: {formatVnd(Number(bid.price ?? bid.amount ?? 0))}</p>
                             <p className="text-xs text-dark-500 mt-1">
                               Rating: {Number(bid.provider?.rating || 0).toFixed(1)} ({bid.provider?.ratingCount || 0}) · Completed: {bid.provider?.completedTasks || 0} · Category expertise: {bid.provider?.expertiseMatch ? 'Yes' : 'Not listed'}
                             </p>
@@ -672,8 +660,8 @@ export const TaskDetailPage: React.FC = () => {
                                 Starts {formatDateTime(bid.proposedStartAt)}{bid.estimatedHours ? ` · about ${bid.estimatedHours} h` : ''}
                               </p>
                             )}
-                            {(bid as any).estimatedCompletionTime && (
-                              <p className="text-sm text-dark-500 mt-1">ETA: {(bid as any).estimatedCompletionTime}</p>
+                            {bid.estimatedCompletionTime && (
+                              <p className="text-sm text-dark-500 mt-1">ETA: {bid.estimatedCompletionTime}</p>
                             )}
                           </div>
                           <div className="flex items-center gap-2">
@@ -743,7 +731,11 @@ export const TaskDetailPage: React.FC = () => {
             {task.assignedProvider && (
               <Card>
                 <h2 className="text-lg font-bold text-dark-900 mb-3">Assigned Provider</h2>
-                <p className="font-semibold text-dark-900">{task.assignedProvider.name}</p>
+                <p className="font-semibold text-dark-900">
+                  {task.assignedProviderId ? (
+                    <Link to={`/users/${task.assignedProviderId}`} className="hover:text-primary-600 hover:underline">{task.assignedProvider.name}</Link>
+                  ) : task.assignedProvider.name}
+                </p>
                 <p className="text-sm text-dark-600 mt-1">
                   ⭐ {(providerRatingSummary?.averageRating ?? task.assignedProvider.rating ?? 0).toFixed(1)} ({providerRatingSummary?.totalReviews ?? 0} reviews)
                 </p>
@@ -764,7 +756,7 @@ export const TaskDetailPage: React.FC = () => {
                 {(task.assignedProvider.providerProfile?.certificates || []).length > 0 && (
                   <div className="mt-3 space-y-2">
                     <p className="text-xs font-semibold text-dark-700">Certificates</p>
-                    {(task.assignedProvider.providerProfile?.certificates || []).slice(0, 3).map((cert: any) => (
+                    {(task.assignedProvider.providerProfile?.certificates || []).slice(0, 3).map((cert) => (
                       <div key={String(cert.id)} className="rounded-lg border border-dark-100 bg-dark-50 px-2 py-1.5 text-xs">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium text-dark-800">{cert.title}</span>

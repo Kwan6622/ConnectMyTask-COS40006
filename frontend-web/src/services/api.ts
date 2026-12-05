@@ -4,6 +4,16 @@ import { API_BASE_URL, API_TIMEOUT } from '../constants';
 import { storage } from '../utils';
 import { saveAccountLock } from '../utils/accountLock';
 
+export type DisputeReviewPayload = {
+  status?: 'UNDER_REVIEW' | 'RESOLVED' | 'REJECTED' | 'CLOSED';
+  resolution?: string;
+  action?: 'NONE' | 'REFUND_ESCROW' | 'RELEASE_ESCROW' | 'FORCE_CANCEL' | 'SETTLE';
+  finding?: 'VALID' | 'INVALID';
+  severity?: 'MINOR' | 'MODERATE' | 'SERIOUS' | 'CRITICAL';
+  compensationPercent?: number;
+  warnAtFault?: boolean;
+};
+
 // Bump when the city/ward list changes shape or names.
 export const LOCATIONS_DATA_VERSION = 'en-1';
 
@@ -72,7 +82,7 @@ class ApiService {
   auth = {
     login: (email: string, password: string) =>
       this.api.post('/auth/login', { email, password }),
-    signup: (data: any) => this.api.post('/auth/signup', data),
+    signup: (data: object) => this.api.post('/auth/signup', data),
     logout: () => this.api.post('/auth/logout'),
     refreshToken: () => this.api.post('/auth/refresh'),
     getCurrentUser: () => this.api.get('/auth/me'),
@@ -81,10 +91,10 @@ class ApiService {
   // Task APIs
   tasks = {
     verifyAddress: (data: { wardId: number; streetName: string }) => this.api.post('/tasks/verify-address', data),
-    getAll: (filters?: any) => this.api.get('/tasks', { params: filters }),
+    getAll: (filters?: object) => this.api.get('/tasks', { params: filters }),
     getById: (id: string) => this.api.get(`/tasks/${id}`),
-    create: (data: any) => this.api.post('/tasks', data),
-    update: (id: string, data: any) => this.api.patch(`/tasks/${id}`, data),
+    create: (data: object) => this.api.post('/tasks', data),
+    update: (id: string, data: object) => this.api.patch(`/tasks/${id}`, data),
     delete: (id: string) => this.api.delete(`/tasks/${id}`),
     getByUser: (userId: string) => this.api.get(`/users/${userId}/tasks`),
     getRequesterMe: () => this.api.get('/tasks/requester/me'),
@@ -145,7 +155,7 @@ class ApiService {
   // Bid APIs
   bids = {
     getAll: (taskId: string, sort = 'NEWEST') => this.api.get(`/tasks/${taskId}/bids`, { params: { sort } }),
-    create: (taskId: string, data: any) => this.api.post(`/tasks/${taskId}/bids`, data),
+    create: (taskId: string, data: object) => this.api.post(`/tasks/${taskId}/bids`, data),
     getProviderMe: () => this.api.get('/bids/provider/me'),
   };
 
@@ -160,6 +170,7 @@ class ApiService {
   // User APIs
   users = {
     getProfile: (id: string) => this.api.get(`/users/${id}`),
+    getPublicProfile: (id: string) => this.api.get(`/users/${id}/public-profile`),
     getMe: () => this.api.get('/users/me'),
     updateProfile: (data: { name?: string; phone?: string | null; wardId?: number; streetAddress?: string | null; bio?: string | null; profilePhotoUrl?: string }) =>
       this.api.patch('/users/me', data),
@@ -192,15 +203,15 @@ class ApiService {
     getTaskSiteLocation: (taskId: string) => this.api.get(`/tracking/tasks/${taskId}/site-location`),
     getLatest: (taskId: string) => this.api.get(`/tracking/tasks/${taskId}/latest`),
     getRoute: (taskId: string) => this.api.get(`/tracking/tasks/${taskId}/route`),
-    updateLocation: (data: any) => this.api.post('/tracking/update', data),
+    updateLocation: (data: object) => this.api.post('/tracking/update', data),
     getHistory: (taskId: string) => this.api.get(`/tracking/tasks/${taskId}/history`),
     getVerification: (taskId: string) => this.api.get(`/tracking/tasks/${taskId}/verification`),
   };
 
   // AI APIs
   ai = {
-    predictPrice: (data: any) => this.api.post('/ai/predict-price', data),
-    matchProviders: (data: any) => this.api.post('/ai/match-providers', data),
+    predictPrice: (data: object) => this.api.post('/ai/predict-price', data),
+    matchProviders: (data: object) => this.api.post('/ai/match-providers', data),
     analyzeSentiment: (text: string) => this.api.post('/ai/analyze-sentiment', { text }),
   };
 
@@ -223,7 +234,7 @@ class ApiService {
 
   // Review APIs
   reviews = {
-    create: (taskId: string, data: any) => this.api.post(`/tasks/${taskId}/reviews`, data),
+    create: (taskId: string, data: object) => this.api.post(`/tasks/${taskId}/reviews`, data),
     getByTask: (taskId: string) => this.api.get(`/tasks/${taskId}/reviews`),
   };
 
@@ -285,7 +296,7 @@ class ApiService {
     reviewDispute: (
       taskId: string | number,
       disputeId: string | number,
-      data: { status: 'UNDER_REVIEW' | 'RESOLVED' | 'REJECTED' | 'CLOSED'; resolution?: string; action?: 'NONE' | 'REFUND_ESCROW' | 'RELEASE_ESCROW' | 'FORCE_CANCEL' }
+      data: DisputeReviewPayload
     ) => this.api.patch(`/tasks/${taskId}/disputes/${disputeId}/review`, data),
   };
 

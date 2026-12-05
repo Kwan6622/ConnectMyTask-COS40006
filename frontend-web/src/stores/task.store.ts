@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  Bid,
   Dispute,
   PaymentTransaction,
   SavedTask,
@@ -30,7 +31,7 @@ function normalizeTask(task: Task): Task {
   };
 }
 
-function getSavedTaskTaskId(item: SavedTask | any): string {
+function getSavedTaskTaskId(item: Partial<SavedTask> & { taskId?: string | number }): string {
   // Backend shape can be either { task: { id } } or include taskId directly.
   return String(item?.task?.id ?? item?.taskId ?? '');
 }
@@ -53,7 +54,7 @@ interface TaskState {
   } | null;
   requesterTasks: Task[];
   assignedTasks: Task[];
-  myBids: any[];
+  myBids: Bid[];
   savedTaskIds: Array<string | number>;
   savedTasks: SavedTask[];
   filters: {
@@ -105,10 +106,10 @@ interface TaskState {
     }
   ) => Promise<void>;
   cancelTaskByRequester: (taskId: string, reason: string) => Promise<void>;
-  createTask: (data: any) => Promise<Task>;
+  createTask: (data: object) => Promise<Task>;
   updateTask: (taskId: string, data: Partial<Task>) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
-  submitBid: (taskId: string, bidData: any) => Promise<void>;
+  submitBid: (taskId: string, bidData: object) => Promise<void>;
   assignProvider: (taskId: string, bidId: number) => Promise<void>;
   updateTaskStatus: (taskId: string, status: string) => Promise<void>;
   fetchRequesterTasks: () => Promise<void>;
@@ -352,7 +353,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     }
   },
 
-  submitBid: async (_taskId: string, _bidData: any) => {
+  submitBid: async (_taskId: string, _bidData: object) => {
     const role = String(useAuthStore.getState().user?.role || '').toUpperCase();
     if (role !== 'PROVIDER') {
       throw new Error('Only providers can submit bids');
@@ -414,7 +415,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   fetchSavedTasks: async () => {
     try {
       const response = await api.tasks.getSavedMe();
-      const saved = (response.data as SavedTask[]).filter((item: any) => item?.task?.id != null);
+      const saved = (response.data as SavedTask[]).filter((item) => item?.task?.id != null);
       const uniqueTaskIds = Array.from(new Set(saved.map((item) => getSavedTaskTaskId(item))));
       set({
         savedTasks: saved.map((item) => ({

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { useAuthStore } from '../../stores/auth.store';
 import { Button } from '../../components/common/Button';
 import { Input } from '../../components/common/Input';
@@ -8,6 +8,8 @@ import { Card } from '../../components/common/Card';
 import toast from 'react-hot-toast';
 import { EnvelopeIcon, LockClosedIcon } from '@heroicons/react/24/outline';
 import { CityWardPicker, type CityWardValue } from '../../components/location/CityWardPicker';
+import { asApiError } from '../../utils/apiError';
+import type { ApiError } from '../../utils/apiError';
 
 interface SignupFormData {
   fullName: string;
@@ -21,18 +23,19 @@ interface SignupFormData {
 export const RegisterPage: React.FC = () => {
   const navigate = useNavigate();
   const { register: registerUser } = useAuthStore();
-  const { register, handleSubmit, watch, formState: { errors, isSubmitting } } =
+  const { register, handleSubmit, control, formState: { errors, isSubmitting } } =
     useForm<SignupFormData>({
       defaultValues: {
         role: 'CLIENT',
       },
     });
 
-  const password = watch('password');
+  const password = useWatch({ control, name: 'password' });
+  const selectedRole = useWatch({ control, name: 'role' });
   const [place, setPlace] = useState<CityWardValue>({ cityId: null, wardId: null });
   const [placeError, setPlaceError] = useState('');
 
-  const getSignupErrorMessage = (error: any) => {
+  const getSignupErrorMessage = (error: ApiError) => {
     const backendMessage =
       error?.response?.data?.message ||
       error?.response?.data?.error ||
@@ -72,7 +75,8 @@ export const RegisterPage: React.FC = () => {
       });
       toast.success('Registration successful!');
       navigate('/');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(getSignupErrorMessage(error));
     }
   };
@@ -140,7 +144,7 @@ export const RegisterPage: React.FC = () => {
                     key={role}
                     className={`
                       flex items-center justify-center p-4 rounded-xl border-2 cursor-pointer transition-all
-                      ${watch('role') === role
+                      ${selectedRole === role
                         ? 'border-primary-500 bg-primary-50 text-primary-700'
                         : 'border-dark-200 hover:border-primary-300 text-dark-600'}
                     `}

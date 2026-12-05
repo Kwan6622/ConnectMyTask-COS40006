@@ -7,6 +7,7 @@ import { Button } from '../components/common/Button';
 import { Input } from '../components/common/Input';
 import { Card } from '../components/common/Card';
 import { TaskCategory, TaskStatus } from '../types';
+import type { Task } from '../types';
 import { CityWardPicker, type CityWardValue } from '../components/location/CityWardPicker';
 
 // The location filter is stored as "<cityId>" or "<cityId>:<wardId>" (official codes).
@@ -81,11 +82,11 @@ export const TaskBrowsePage: React.FC = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [browseMode, setBrowseMode] = useState<'all' | 'suggested'>('all');
   const [isFiltersOpen, setIsFiltersOpen] = useState(true);
-  const [suggestedTasks, setSuggestedTasks] = useState<any[]>([]);
+  const [suggestedTasks, setSuggestedTasks] = useState<Task[]>([]);
 
   useEffect(() => {
     fetchTasks();
-  }, []);
+  }, [fetchTasks]);
 
   useEffect(() => {
     if (browseMode !== 'suggested') return;
@@ -242,7 +243,7 @@ export const TaskBrowsePage: React.FC = () => {
       default:
         return dateB - dateA;
     }
-  }), [browseVisibleTasks, filters, sortBy, browseMode]);
+  }), [browseVisibleTasks, filters, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filteredTasks.length / ITEMS_PER_PAGE));
   const safePage = Math.min(currentPage, totalPages);

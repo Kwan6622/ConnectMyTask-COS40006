@@ -155,3 +155,60 @@ describe('F4 What the flag does not do (current behaviour)', () => {
     assert.equal(res.status, 400);
   });
 });
+
+describe('F5 AI fraud service (ai-service /v1/fraud/score)', () => {
+  // Pretend the AI service is up: answer /v1/fraud/score, let any other request through.
+  const withFakeAi = (t, score) => {
+    const axios = require('axios');
+    const aiClient = require('../src/modules/ai-integration/aiClient');
+    const original = axios.post;
+    const sent = [];
+    axios.post = async (url, body, opts) => {
+      if (!String(url).endsWith('/v1/fraud/score')) return original(url, body, opts);
+      sent.push(body);
+      return { data: score(body) };
+    };
+    aiClient._resetBreakerForTests();
+    t.after(() => { axios.post = original; aiClient._resetBreakerForTests(); });
+    return sent;
+  };
+  const clean = { isSuspicious: false, riskLevel: null, suspiciousReason: null, expectedMinBudget: 1, riskHints: [], signals: [], modelVersion: 'fake-1' };
+
+  test('F5.1 the backend sends account signals and counts the requester\'s recent posts', async (t) => {
+    const sent = withFakeAi(t, () => clean);
+    const { requester } = await pair();
+    await post(requester, { title: 'First job', description: 'Water the plants on the balcony please.' });
+    await post(requester, { title: 'Second job', description: 'Water the plants on the balcony please.' });
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0].signals.recentTaskCount24h, 0);
+    assert.equal(sent[1].signals.recentTaskCount24h, 1);
+    assert.ok(sent[1].signals.duplicateDescriptionCount >= 1);
+    assert.equal(sent[1].signals.activeWarnings, 0);
+    assert.ok(sent[1].signals.accountAgeDays < 1);
+    assert.ok(sent[1].location, 'ward location is sent for the price estimate');
+  });
+
+  test('F5.2 an AI flag the rules would miss is stored and its source is logged', async (t) => {
+    withFakeAi(t, () => ({
+      ...clean, isSuspicious: true, riskLevel: 'MEDIUM', score: 0.45,
+      suspiciousReason: 'Budget is under half of the AI price estimate (420.000 VND - 720.000 VND).',
+      signals: [{ code: 'BUDGET_UNDER_HALF_AI_ESTIMATE' }],
+    }));
+    const { requester } = await pair();
+    const res = await post(requester, { category: 'CLEANING', budget: 260000 });
+    const row = p.dbTask(res.body.id);
+    assert.equal(row.riskLevel, 'MEDIUM');
+    assert.match(row.suspiciousReason, /AI price estimate/);
+    const meta = activity(res.body.id, 'TASK_CREATED')[0].metadata;
+    assert.equal(meta.riskSource, 'ai-service');
+    assert.equal(meta.riskModelVersion, 'fake-1');
+    assert.deepEqual(meta.riskSignals, ['BUDGET_UNDER_HALF_AI_ESTIMATE']);
+  });
+
+  test('F5.3 with the AI service down the rules decide and the log says so', async () => {
+    const { requester } = await pair();
+    const res = await post(requester, { category: 'HOME_REPAIR', budget: 100000 });
+    assert.equal(p.dbTask(res.body.id).riskLevel, 'HIGH');
+    assert.equal(activity(res.body.id, 'TASK_CREATED')[0].metadata.riskSource, 'rule-fallback');
+  });
+});

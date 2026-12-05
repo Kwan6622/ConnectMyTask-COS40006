@@ -55,6 +55,7 @@ function createStore() {
     tickets: [],
     supportActivities: [],
     stripeSessions: new Map(),
+    stripeRefunds: [],
   };
 }
 
@@ -173,7 +174,7 @@ class FakeStripe {
         },
       },
     };
-    this.refunds = { create: async () => ({ id: `re_test_${nextId()}`, status: 'succeeded' }) };
+    this.refunds = { create: async (params) => { store.stripeRefunds.push(copy(params)); return { id: `re_test_${nextId()}`, status: 'succeeded' }; } };
     this.webhooks = { constructEvent: () => { throw new Error('Webhooks are not used in workflow tests'); } };
   }
 }
@@ -188,6 +189,8 @@ function installMocks() {
       PORT: 0,
       DATABASE_URL: 'postgresql://in-memory/never-used',
       AI_SERVICE_URL: 'http://127.0.0.1:9',
+      AI_SERVICE_KEY: '',
+      AI_SERVICE_TIMEOUT_MS: 500,
       JWT_SECRET,
       FRONTEND_URL: 'http://localhost:5173',
       OPENAI_API_KEY: '',
@@ -305,6 +308,19 @@ function installMocks() {
     countRecentExpiredWithBids: async (requesterId, since, excludeTaskId) => store.activities
       .filter((a) => a.action === 'TASK_EXPIRED' && new Date(a.createdAt) >= since && a.taskId !== Number(excludeTaskId)
         && findTask(a.taskId)?.createdById === requesterId && Number(a.metadata?.bidCount) > 0).length,
+    getRequesterRiskSignals: async (userId, { description, excludeTaskId } = {}) => {
+      const u = findUser(userId);
+      if (!u) return null;
+      const others = store.tasks.filter((t) => !t.isDeleted && t.id !== Number(excludeTaskId));
+      const text = String(description || '').trim().toLowerCase();
+      return {
+        accountAgeDays: (Date.now() - new Date(u.createdAt || Date.now()).getTime()) / 86400000,
+        activeWarnings: u.warningCount || 0,
+        recentTaskCount24h: others.filter((t) => t.createdById === userId && Date.now() - new Date(t.createdAt).getTime() < 86400000).length,
+        duplicateDescriptionCount: text.length >= 20
+          ? others.filter((t) => String(t.description || '').trim().toLowerCase() === text).length : 0,
+      };
+    },
     listTasksNeedingAssignReminder: async (at, horizon) => copy(store.tasks
       .filter((t) => !t.isDeleted && !t.assignedProviderId && ['OPEN', 'BIDDING'].includes(t.status)
         && new Date(t.dueDate) > at && new Date(t.dueDate) <= horizon && (t.assignReminderStage || 0) < 2
@@ -488,6 +504,7 @@ function installMocks() {
       const t = findTask(taskId);
       return t ? { id: t.id, title: t.title, status: t.status, createdById: t.createdById, assignedProviderId: t.assignedProviderId } : null;
     },
+    findUserRole: async (userId) => { const u = findUser(userId); return u ? { id: u.id, role: u.role } : null; },
     findExistingRating: async (taskId, fromUserId, toUserId) => copy(store.ratings.find((r) => r.taskId === taskId && r.fromUserId === fromUserId && r.toUserId === toUserId) || null),
     createRating: async (data) => { const row = { id: nextId(), createdAt: now(), ...data }; store.ratings.push(row); return copy(row); },
     listRatingsForUser: async (userId) => copy(store.ratings.filter((r) => r.toUserId === userId)),

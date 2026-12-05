@@ -7,6 +7,7 @@ import { Card } from '../components/common/Card';
 import { api } from '../services/api';
 import type { PaymentTransaction } from '../types';
 import { formatVnd } from '../utils';
+import { asApiError } from '../utils/apiError';
 
 function receiptTime(transaction: PaymentTransaction): { label: string; value: string } {
   const isPaid = transaction.status === 'SUCCESS' && (transaction.type === 'ESCROW_DEPOSIT' || transaction.type === 'DIRECT_PAYMENT');
@@ -73,7 +74,8 @@ export function TransactionHistoryPage() {
       const items = Array.isArray(response.data) ? response.data : [];
       setTransactions(items);
       setSelected((current) => items.find((item: PaymentTransaction) => String(item.id) === String(current?.id)) || items[0] || null);
-    } catch (requestError: any) {
+    } catch (caught) {
+      const requestError = asApiError(caught);
       setError(requestError?.response?.data?.message || 'Unable to load transaction history.');
     } finally {
       setIsLoading(false);

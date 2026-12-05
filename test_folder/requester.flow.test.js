@@ -400,13 +400,27 @@ describe('R8 Notifications and ratings', () => {
     assert.equal(res.status, 400);
   });
 
-  test('R8.3 FR-B4 requester rates the provider after confirming completion (task is PAID)', {
-    todo: 'GAP: ratings/service.js only accepts status COMPLETED, but confirm-completion moves the task straight to PAID',
-  }, async () => {
+  test('R8.3 FR-B4 requester rates the provider after confirming completion (task is PAID)', async () => {
     const { requester, provider } = await pair();
     const { task } = await p.advanceTask('PAID', { requester, provider });
+    assert.equal(p.dbTask(task.id).status, 'PAID');
+    const status = await p.api('GET', `/api/tasks/${task.id}/ratings/me`, { token: requester.token });
+    assert.equal(status.body.canRate, true);
+    assert.equal(status.body.hasRated, false);
     const res = await p.api('POST', '/api/ratings', { token: requester.token, body: { taskId: task.id, rating: 5, comment: 'Great job' } });
     assert.equal(res.status, 201);
+    const summary = await p.api('GET', `/api/users/${provider.id}/ratings`);
+    assert.equal(summary.body.totalReviews, 1);
+    assert.equal(summary.body.averageRating, 5);
+  });
+
+  test('R8.4 a provider can be rated only once per task', async () => {
+    const { requester, provider } = await pair();
+    const { task } = await p.advanceTask('PAID', { requester, provider });
+    assert.equal((await p.api('POST', '/api/ratings', { token: requester.token, body: { taskId: task.id, rating: 4 } })).status, 201);
+    assert.equal((await p.api('POST', '/api/ratings', { token: requester.token, body: { taskId: task.id, rating: 1 } })).status, 409);
+    const status = await p.api('GET', `/api/tasks/${task.id}/ratings/me`, { token: requester.token });
+    assert.equal(status.body.hasRated, true);
   });
 });
 

@@ -161,7 +161,14 @@ export const ProviderDashboardPage: React.FC = () => {
                             {task.title}
                           </Link>
                           <p className="text-sm text-slate-600 mt-1">
-                            Requester: <span className="font-semibold text-slate-800">{task.createdBy?.name || 'Unknown'}</span>
+                            Requester:{' '}
+                            {task.createdById || task.clientId ? (
+                              <Link to={`/users/${task.createdById || task.clientId}`} className="font-semibold text-indigo-700 hover:underline">
+                                {task.createdBy?.name || 'View profile'}
+                              </Link>
+                            ) : (
+                              <span className="font-semibold text-slate-800">{task.createdBy?.name || 'Unknown'}</span>
+                            )}
                           </p>
                           <p className="text-sm text-slate-600">Original budget: <span className="font-semibold text-slate-800">{task.budget != null ? formatVnd(task.budget) : 'Flexible'}</span></p>
                           {task.escrowAmount != null && <p className="text-sm text-indigo-700">Agreed price: <span className="font-semibold">{formatVnd(task.escrowAmount)}</span></p>}
@@ -196,7 +203,7 @@ export const ProviderDashboardPage: React.FC = () => {
               <p className="text-slate-600">No bids submitted yet.</p>
             ) : (
               <div className="space-y-3">
-                {myBids.map((bid: any) => (
+                {myBids.map((bid) => (
                   <div key={bid.id} className="rounded-xl border border-slate-200 p-4 hover:border-indigo-200 transition-colors">
                     <div className="flex items-start justify-between gap-3">
                       <div>

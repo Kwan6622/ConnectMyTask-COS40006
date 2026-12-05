@@ -28,6 +28,10 @@ import {
 
 export default function TaskDetailScreen(): React.ReactElement {
   const router = useRouter();
+  const openProfile = (userId: string | number | null | undefined) => {
+    if (userId == null || userId === "") return;
+    router.push({ pathname: "/public-profile", params: { id: String(userId) } });
+  };
   const { taskId } = useLocalSearchParams<{ taskId?: string }>();
   const user = useAuthStore((state) => state.user);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -339,6 +343,16 @@ export default function TaskDetailScreen(): React.ReactElement {
             <InfoRow label="Location" value={currentTask.location} />
             {currentTask.isApproximateLocation ? <InfoRow label="Address" value="Nearby address (within 100 m)" /> : null}
             <InfoRow label="Posted by" value={postedBy} />
+            {isAuthenticated && (currentTask.createdById || currentTask.clientId) ? (
+              <Pressable accessibilityRole="link" onPress={() => openProfile(currentTask.createdById || currentTask.clientId)}>
+                <Text style={styles.profileLink}>View requester profile</Text>
+              </Pressable>
+            ) : null}
+            {isAuthenticated && currentTask.assignedProviderId ? (
+              <Pressable accessibilityRole="link" onPress={() => openProfile(currentTask.assignedProviderId)}>
+                <Text style={styles.profileLink}>View assigned provider profile</Text>
+              </Pressable>
+            ) : null}
             <InfoRow label="Due date" value={dueDate ? formatDate(dueDate) : "Flexible"} />
             <InfoRow label="Created" value={formatDate(currentTask.createdAt)} />
             <InfoRow label="Bid slots" value={`${bidCount}/${maxBids}`} />
@@ -468,7 +482,13 @@ export default function TaskDetailScreen(): React.ReactElement {
                 return (
                   <View key={String(bid.id)} style={styles.bidItem}>
                     <View style={styles.topRow}>
-                      <Text style={styles.bidProvider}>{bidProvider}</Text>
+                      {bid.providerId ? (
+                        <Pressable accessibilityRole="link" accessibilityHint="Opens the provider's profile" onPress={() => openProfile(bid.providerId)}>
+                          <Text style={[styles.bidProvider, styles.bidProviderLink]}>{bidProvider}</Text>
+                        </Pressable>
+                      ) : (
+                        <Text style={styles.bidProvider}>{bidProvider}</Text>
+                      )}
                       <Text style={styles.bidPrice}>{formatCurrency(amount)}</Text>
                     </View>
                     <Text style={styles.bidMeta}>Status: {String(bid.status || "PENDING")}</Text>
@@ -689,6 +709,17 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 18,
     fontWeight: "700",
+  },
+  bidProviderLink: {
+    color: colors.primary[700],
+    textDecorationLine: "underline",
+  },
+  profileLink: {
+    color: colors.primary[700],
+    fontSize: 13,
+    fontWeight: "600",
+    textDecorationLine: "underline",
+    paddingVertical: 4,
   },
   bidPrice: {
     color: colors.success[700],

@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest==7.4.4
+# Starlette's TestClient in fastapi 0.103 breaks on httpx 0.28+.
+httpx==0.27.2
+# Notebooks (data generation / retraining) only.
+jupyter==1.0.0

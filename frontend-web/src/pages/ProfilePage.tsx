@@ -21,6 +21,7 @@ import {
 import type { ProviderCertificate, ProviderProfile, ProviderRatingSummary } from '../types';
 import { CityWardPicker, type CityWardValue } from '../components/location/CityWardPicker';
 import { WarningsPanel } from '../components/profile/WarningsPanel';
+import { asApiError } from '../utils/apiError';
 
 interface ProfileFormData {
   fullName: string;
@@ -99,7 +100,8 @@ export const ProfilePage: React.FC = () => {
       setSelectedPhotoFile(null);
       setPhotoPreviewUrl(null);
       toast.success('Profile photo updated');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.message || 'Failed to update profile photo';
       setPhotoUploadError(message);
       toast.error(message);
@@ -119,7 +121,9 @@ export const ProfilePage: React.FC = () => {
     api.users.getMe()
       .then((response) => {
         const payload = response.data || {};
-        setUser({ ...user, ...payload, fullName: payload.name || user.fullName });
+        // Read the latest user here: depending on `user` would refetch after every setUser.
+        const current = useAuthStore.getState().user;
+        if (current) setUser({ ...current, ...payload, fullName: payload.name || current.fullName });
         const profile = payload.providerProfile || emptyProviderProfile;
         setProviderProfile({
           ...emptyProviderProfile,
@@ -135,7 +139,7 @@ export const ProfilePage: React.FC = () => {
             averageRating: Number(summary.averageRating || 0),
             totalReviews: Number(summary.totalReviews || 0),
           });
-          setRecentFeedback((summary.latestComments || []).filter((item: any) => item.comment).slice(0, 5));
+          setRecentFeedback((summary.latestComments || []).filter((item) => item.comment).slice(0, 5));
           return;
         }
 
@@ -165,7 +169,8 @@ export const ProfilePage: React.FC = () => {
       toast.success('Profile updated successfully');
       setIsEditing(false);
       reset({ ...data, fullName: data.fullName.trim(), phone: data.phone?.trim(), bio: data.bio?.trim() });
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || error.message || 'Failed to update profile');
     } finally {
       setIsLoading(false);
@@ -188,7 +193,8 @@ export const ProfilePage: React.FC = () => {
       });
       setProviderCertificates(profile.certificates || []);
       toast.success('Provider trust profile saved');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to save provider profile');
     }
   };
@@ -211,7 +217,8 @@ export const ProfilePage: React.FC = () => {
       setProviderCertificates(profile.certificates || []);
       setCertificateForm({ title: '', certificateType: '', fileUrl: '' });
       toast.success('Certificate uploaded. Waiting admin verification.');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Failed to upload certificate');
     }
   };

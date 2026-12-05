@@ -1,11 +1,11 @@
 const { prisma } = require('../../database/taskTransaction');
 
+// Requesters are not rated (only providers are), so no rating here.
 const requesterSelect = {
   id: true,
   name: true,
   email: true,
   profilePhotoUrl: true,
-  rating: true,
 };
 
 const providerSelect = {
@@ -674,6 +674,11 @@ async function listAllDisputes() {
           status: true,
           escrowStatus: true,
           paymentStatus: true,
+          escrowAmount: true,
+          createdById: true,
+          assignedProviderId: true,
+          createdBy: { select: { id: true, name: true, warningCount: true } },
+          assignedProvider: { select: { id: true, name: true, warningCount: true } },
         },
       },
       openedBy: { select: activityActorSelect },
@@ -776,6 +781,33 @@ async function countRecentExpiredWithBids(requesterId, since, excludeTaskId) {
   });
 }
 
+/**
+ * Account facts the AI fraud score uses (phase 3): account age, active warnings, how many
+ * other tasks the requester posted in 24 h, and how many other tasks in 30 days carry the
+ * exact same description (copied scam text). Short descriptions are not compared.
+ */
+async function getRequesterRiskSignals(userId, { description, excludeTaskId } = {}) {
+  const now = Date.now();
+  const notThis = excludeTaskId ? { id: { not: Number(excludeTaskId) } } : {};
+  const text = String(description || '').trim();
+  const [user, recentTaskCount24h, duplicateDescriptionCount] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { createdAt: true, warningCount: true } }),
+    prisma.task.count({ where: { createdById: userId, createdAt: { gte: new Date(now - 24 * 3600000) }, ...notThis } }),
+    text.length >= 20
+      ? prisma.task.count({
+        where: { description: { equals: text, mode: 'insensitive' }, createdAt: { gte: new Date(now - 30 * 24 * 3600000) }, ...notThis },
+      })
+      : 0,
+  ]);
+  if (!user) return null;
+  return {
+    accountAgeDays: Math.round(((now - new Date(user.createdAt).getTime()) / 86400000) * 100) / 100,
+    activeWarnings: user.warningCount || 0,
+    recentTaskCount24h,
+    duplicateDescriptionCount,
+  };
+}
+
 /** Unassigned tasks with pending bids whose deadline falls within `horizon`, not yet reminded at the last stage. */
 async function listTasksNeedingAssignReminder(now, horizon) {
   return prisma.task.findMany({
@@ -839,6 +871,7 @@ module.exports = {
   findOtherTaskInProgress,
   countProviderCancellations,
   countRecentExpiredWithBids,
+  getRequesterRiskSignals,
   listTasksNeedingAssignReminder,
   advanceAssignReminderStage,
   reopenTaskAfterProviderCancel,

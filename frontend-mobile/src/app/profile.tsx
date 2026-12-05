@@ -81,7 +81,6 @@ export default function ProfilePage(): React.ReactElement {
 
   useEffect(() => {
     if (!isAuthenticated || !userId) return;
-    const resolvedUserId = userId;
     let mounted = true;
 
     async function loadProfileData() {
@@ -115,13 +114,8 @@ export default function ProfilePage(): React.ReactElement {
               : [],
           });
         } else {
-          const ratingResponse = await api.ratings.getUserRatings(resolvedUserId);
-          const data = ratingResponse.data || {};
-          setRatingSummary({
-            averageRating: Number(data.averageRating || 0),
-            totalReviews: Number(data.totalReviews || 0),
-            latestComments: Array.isArray(data.latestRatings) ? data.latestRatings.slice(0, 5) : [],
-          });
+          // Requesters are not rated; only providers get a rating summary.
+          setRatingSummary(null);
         }
       } catch {
         if (!mounted) return;
@@ -146,7 +140,7 @@ export default function ProfilePage(): React.ReactElement {
     if (taskSet.length === 0) return 100;
     return Math.round((completedTasks / taskSet.length) * 100);
   }, [completedTasks, taskSet.length]);
-  const reviewCount = ratingSummary?.totalReviews || Math.max(completedTasks, Math.round(Number(user?.rating || 0) * 2));
+  const reviewCount = ratingSummary?.totalReviews || 0;
   const successTone = getSuccessTone(successRate);
 
   const chooseImage = async (): Promise<void> => {
@@ -306,11 +300,13 @@ export default function ProfilePage(): React.ReactElement {
           <View style={styles.statsRow}>
             <StatBox label="Tasks Done" value={String(completedTasks)} accentColor={colors.primary[700]} />
             <StatBox label="Success" value={`${successRate}%`} accentColor={successToneColor(successTone)} />
-            <StatBox
-              label="Reviews"
-              value={ratingSummary ? `${ratingSummary.averageRating.toFixed(1)} (${reviewCount})` : String(reviewCount)}
-              accentColor={colors.accent[600]}
-            />
+            {isProvider(user) ? (
+              <StatBox
+                label="Reviews"
+                value={ratingSummary ? `${ratingSummary.averageRating.toFixed(1)} (${reviewCount})` : String(reviewCount)}
+                accentColor={colors.accent[600]}
+              />
+            ) : null}
           </View>
         </View>
       </Card>

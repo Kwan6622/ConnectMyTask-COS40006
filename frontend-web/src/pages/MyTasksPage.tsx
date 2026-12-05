@@ -9,6 +9,7 @@ import { PlusIcon, TrashIcon, PencilIcon } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 import { formatVnd } from '../utils';
 import { api } from '../services/api';
+import { asApiError } from '../utils/apiError';
 
 export const MyTasksPage: React.FC = () => {
   const navigate = useNavigate();
@@ -22,7 +23,7 @@ export const MyTasksPage: React.FC = () => {
       return;
     }
     fetchTasks();
-  }, [user, navigate]);
+  }, [user, navigate, fetchTasks]);
 
   const handleDelete = async (taskId: string) => {
     if (window.confirm('Are you sure you want to delete this task?')) {
@@ -55,7 +56,8 @@ export const MyTasksPage: React.FC = () => {
         comment,
       });
       toast.success('Provider rated successfully');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Could not submit provider rating');
     }
   };
@@ -176,7 +178,7 @@ export const MyTasksPage: React.FC = () => {
                       >
                         <TrashIcon className="w-5 h-5" />
                       </button>
-                      {['COMPLETED'].includes(String(task.status || '').toUpperCase())
+                      {['COMPLETED', 'AWAITING_PAYMENT', 'PAID'].includes(String(task.status || '').toUpperCase())
                         && task.assignedProviderId && (
                           <Button
                             variant="outline"

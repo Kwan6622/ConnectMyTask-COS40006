@@ -5,7 +5,7 @@ import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
 
 /** Same list as the backend (PROVIDER_CANCEL_REASONS); the first three are on the requester's side. */
-export const PROVIDER_CANCEL_REASONS = [
+const PROVIDER_CANCEL_REASONS = [
   { code: 'REQUESTER_UNREACHABLE', label: 'Requester cannot be reached', noPenalty: true },
   { code: 'SCOPE_CHANGED', label: 'The job is different from the description', noPenalty: true },
   { code: 'UNSAFE_SITE', label: 'The site is unsafe', noPenalty: true },

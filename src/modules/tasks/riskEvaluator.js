@@ -1,5 +1,12 @@
-// Rule-based budget risk evaluator for capstone demo.
-// Keep this deterministic and easy to explain in class.
+// Budget risk (fraud) flag for tasks.
+// evaluateTaskRisk: the deterministic rules, kept here as the fallback and the reference.
+// assessTaskRisk: asks the AI service (/v1/fraud/score, same rules in ai-service/fraud.py)
+// and falls back to evaluateTaskRisk when it is down or answers something unexpected.
+// The AI service also weighs the budget against its price estimate and account signals
+// (see ai-service/fraud.py); its level can be higher than the rules', never lower.
+const { requestFraudScore, isAiServiceAvailable } = require('../ai-integration/aiClient');
+const taskRepository = require('./repository');
+
 const CATEGORY_MIN_BUDGET_VND = {
   CLEANING: 250000,
   HOME_REPAIR: 350000,
@@ -93,7 +100,66 @@ function evaluateTaskRisk(task) {
   };
 }
 
+const RISK_LEVELS = new Set([null, 'HIGH', 'MEDIUM']);
+
+function isValidAiRisk(r) {
+  return Boolean(r)
+    && typeof r.isSuspicious === 'boolean'
+    && RISK_LEVELS.has(r.riskLevel ?? null)
+    && Number.isFinite(Number(r.expectedMinBudget))
+    && (!r.isSuspicious || (r.riskLevel && typeof r.suspiciousReason === 'string'));
+}
+
+async function loadSignals(userId, task, excludeTaskId) {
+  if (!userId) return null;
+  try {
+    return await taskRepository.getRequesterRiskSignals(userId, { description: task?.description, excludeTaskId });
+  } catch (_error) {
+    return null; // signals are optional; the score still works without them
+  }
+}
+
+/**
+ * Same result shape as evaluateTaskRisk plus `source` ('ai-service' | 'rule-fallback'),
+ * `modelVersion` and `signals` (codes of the AI signals that fired), which callers log.
+ * context: { userId, excludeTaskId, location } (all optional).
+ */
+async function assessTaskRisk(task, context = {}) {
+  const payload = {
+    category: String(task?.category || ''),
+    budget: Number(task?.budget || 0),
+    title: String(task?.title || ''),
+    description: String(task?.description || ''),
+    location: String(context.location || task?.location || ''),
+  };
+  try {
+    if (!isAiServiceAvailable()) throw new Error('AI service skipped');
+    const signals = await loadSignals(context.userId, task, context.excludeTaskId);
+    if (signals) payload.signals = signals;
+    const ai = await requestFraudScore(payload);
+    if (isValidAiRisk(ai)) {
+      return {
+        isSuspicious: ai.isSuspicious,
+        riskLevel: ai.isSuspicious ? ai.riskLevel : null,
+        suspiciousReason: ai.isSuspicious ? ai.suspiciousReason : null,
+        expectedMinBudget: Number(ai.expectedMinBudget),
+        baseExpectedMinBudget: Number(ai.baseExpectedMinBudget ?? ai.expectedMinBudget),
+        riskHints: Array.isArray(ai.riskHints) ? ai.riskHints : [],
+        score: typeof ai.score === 'number' ? ai.score : null,
+        source: 'ai-service',
+        modelVersion: ai.modelVersion || ai.rulesVersion || null,
+        signals: Array.isArray(ai.signals) ? ai.signals.map((s) => s.code).filter(Boolean) : [],
+      };
+    }
+    console.warn('[ai-service] unexpected fraud score response; using local rules');
+  } catch (_error) {
+    // AI service down: the local rules give the same answer in phase 2.
+  }
+  return { ...evaluateTaskRisk(task), source: 'rule-fallback', modelVersion: null, signals: [] };
+}
+
 module.exports = {
+  assessTaskRisk,
   CATEGORY_MIN_BUDGET_VND,
   KEYWORD_BUDGET_MODIFIERS,
   evaluateTaskRisk,

@@ -5,6 +5,16 @@ import Constants from "expo-constants";
 import { Platform } from "react-native";
 import { useAccountLockStore } from "@/store/accountLockStore";
 
+export type DisputeReviewPayload = {
+  status?: "UNDER_REVIEW" | "RESOLVED" | "REJECTED" | "CLOSED";
+  resolution?: string;
+  action?: "NONE" | "REFUND_ESCROW" | "RELEASE_ESCROW" | "FORCE_CANCEL" | "SETTLE";
+  finding?: "VALID" | "INVALID";
+  severity?: "MINOR" | "MODERATE" | "SERIOUS" | "CRITICAL";
+  compensationPercent?: number;
+  warnAtFault?: boolean;
+};
+
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
   return host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || host === "::1";
@@ -235,6 +245,7 @@ class ApiService {
 
   users = {
     getProfile: (id: string | number) => apiClient.get(`/users/${id}`),
+    getPublicProfile: (id: string | number) => apiClient.get(`/users/${id}/public-profile`),
     getMe: () => apiClient.get('/users/me'),
     updateProfile: (data: { name?: string; phone?: string | null; wardId?: number; streetAddress?: string | null; bio?: string | null; profilePhotoUrl?: string }) =>
       apiClient.patch('/users/me', data),
@@ -326,7 +337,7 @@ class ApiService {
     reviewDispute: (
       taskId: string | number,
       disputeId: string | number,
-      data: { status: "UNDER_REVIEW" | "RESOLVED" | "REJECTED" | "CLOSED"; resolution?: string; action?: "NONE" | "REFUND_ESCROW" | "RELEASE_ESCROW" | "FORCE_CANCEL" }
+      data: DisputeReviewPayload
     ) => apiClient.patch(`/tasks/${taskId}/disputes/${disputeId}/review`, data),
   };
 }

@@ -13,7 +13,7 @@
 const taskRepository = require('./repository');
 const notificationRepository = require('../notifications/repository');
 const warnings = require('../users/warnings');
-const { evaluateTaskRisk } = require('./riskEvaluator');
+const { assessTaskRisk } = require('./riskEvaluator');
 const { buildBudgetSuggestion } = require('../ai-integration/budgetEngine');
 
 const REPOST_DAYS = 5;
@@ -120,7 +120,7 @@ function runExpiry(logActivity) {
  * Tips for reposting, so the task attracts providers this time.
  * Each tip may carry a value the repost form can apply with one click.
  */
-function buildRepostSuggestions(task, { bidCount = 0, now = new Date() } = {}) {
+async function buildRepostSuggestions(task, { bidCount = 0, now = new Date() } = {}) {
   const suggestions = [];
   const budget = Number(task.budget || 0);
   const estimate = buildBudgetSuggestion({
@@ -135,7 +135,10 @@ function buildRepostSuggestions(task, { bidCount = 0, now = new Date() } = {}) {
     });
   }
 
-  const risk = evaluateTaskRisk({ category: task.category, budget, title: task.title, description: task.description });
+  const risk = await assessTaskRisk(
+    { category: task.category, budget, title: task.title, description: task.description },
+    { userId: task.createdById, excludeTaskId: task.id, location: task.location },
+  );
   if (risk.isSuspicious) {
     suggestions.push({ field: 'budget', message: 'The budget is low enough to be flagged for review, which puts providers off. Raise it before reposting.' });
   }

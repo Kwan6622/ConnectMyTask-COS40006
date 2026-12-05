@@ -4,10 +4,10 @@ uvicorn==0.23.2
 pydantic==2.3.0
 
 # --- Machine Learning & Data ---
-scikit-learn==1.3.0
+# models/pricing_bundle.pkl was pickled with 1.3.0; 1.3.2 loads it unchanged and its
+# wheels are not blocked by Windows Smart App Control (1.3.0's _gradient_boosting DLL is).
+# Stay on 1.3.x until the bundle is retrained.
+scikit-learn==1.3.2
 pandas==2.0.3
 numpy==1.24.3
 joblib==1.3.2
-
-# --- Development & Notebooks (Optional but helpful) ---
-jupyter==1.0.0

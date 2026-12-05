@@ -99,10 +99,25 @@ const disputeIdParamsSchema = z.object({
   disputeId: z.string().regex(/^\d+$/),
 });
 
+// action SETTLE: the admin decides whether the complaint holds (finding), how serious it
+// was (severity -> default compensation %), and whether to warn the party at fault.
+// status is then set from the finding, so it is optional for SETTLE.
 const adminReviewDisputeSchema = z.object({
-  status: z.enum(['UNDER_REVIEW', 'RESOLVED', 'REJECTED', 'CLOSED']),
+  status: z.enum(['UNDER_REVIEW', 'RESOLVED', 'REJECTED', 'CLOSED']).optional(),
   resolution: z.string().max(2000).optional(),
-  action: z.enum(['NONE', 'REFUND_ESCROW', 'RELEASE_ESCROW', 'FORCE_CANCEL']).optional(),
+  action: z.enum(['NONE', 'REFUND_ESCROW', 'RELEASE_ESCROW', 'FORCE_CANCEL', 'SETTLE']).optional(),
+  finding: z.enum(['VALID', 'INVALID']).optional(),
+  severity: z.enum(['MINOR', 'MODERATE', 'SERIOUS', 'CRITICAL']).optional(),
+  compensationPercent: z.number().int().min(0).max(100).optional(),
+  warnAtFault: z.boolean().optional(),
+}).superRefine((value, ctx) => {
+  if (value.action === 'SETTLE') {
+    if (!value.finding) ctx.addIssue({ code: 'custom', path: ['finding'], message: 'finding is required to settle' });
+    if (value.finding === 'VALID' && !value.severity) ctx.addIssue({ code: 'custom', path: ['severity'], message: 'severity is required for a valid complaint' });
+    if (!value.resolution || value.resolution.trim().length < 5) ctx.addIssue({ code: 'custom', path: ['resolution'], message: 'Explain the decision (at least 5 characters)' });
+  } else if (!value.status) {
+    ctx.addIssue({ code: 'custom', path: ['status'], message: 'status is required' });
+  }
 });
 
 // Editing an EXPIRED task before reposting it; a new future deadline is required.

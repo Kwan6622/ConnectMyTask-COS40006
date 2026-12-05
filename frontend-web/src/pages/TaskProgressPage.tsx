@@ -30,6 +30,7 @@ import {
   isVerificationCurrent,
   useTaskLocationVerification,
 } from '../hooks/useTaskLocationVerification';
+import { asApiError } from '../utils/apiError';
 
 const statusStyle: Record<string, { dot: string; chip: string; label: string }> = {
   ASSIGNED: {
@@ -141,7 +142,8 @@ export const TaskProgressPage: React.FC = () => {
       return;
     }
     if (!id) return;
-    fetchTaskProgress(id).catch((error: any) => {
+    fetchTaskProgress(id).catch((caught: unknown) => {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || 'Failed to load task progress';
       toast.error(message);
       navigate('/browse-tasks');
@@ -175,7 +177,8 @@ export const TaskProgressPage: React.FC = () => {
           fetchTaskProgress(id);
           setSearchParams({}, { replace: true });
         })
-        .catch((error: any) => {
+        .catch((caught: unknown) => {
+          const error = asApiError(caught);
           const message =
             error?.response?.data?.message || error?.message || 'Failed to confirm payment session';
           toast.error(message);
@@ -329,7 +332,8 @@ export const TaskProgressPage: React.FC = () => {
             ? 'Completed with the requester\'s PIN. Your payment has been released.'
             : 'Marked as completed. Ask the requester for the completion PIN; if they do not respond within 24 hours, you are paid automatically.'
       );
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to update progress';
       toast.error(message);
     } finally {
@@ -351,7 +355,8 @@ export const TaskProgressPage: React.FC = () => {
     try {
       await updateTaskSubtaskStatus(id, subtaskId, status);
       toast.success('Subtask updated');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to update subtask';
       toast.error(message);
     } finally {
@@ -371,7 +376,8 @@ export const TaskProgressPage: React.FC = () => {
       toast.success(result.settlementPending
         ? 'Completion confirmed. Escrow remains held; settlement can be retried.'
         : 'Completion confirmed. TEST/DEMO settlement recorded; no Stripe Connect payout was sent.');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to confirm completion';
       toast.error(message);
     } finally {
@@ -395,7 +401,8 @@ export const TaskProgressPage: React.FC = () => {
       if (!paymentUrl && response.data?.status === 'SUCCESS') { await fetchTaskProgress(id); return; }
       if (!paymentUrl) throw new Error('No payment URL returned');
       window.location.href = paymentUrl;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to start escrow deposit';
       toast.error(message);
       setIsDepositingEscrow(false);
@@ -427,7 +434,8 @@ export const TaskProgressPage: React.FC = () => {
       setDisputeDescription('');
       setDisputeEvidenceFiles([]);
       setDisputeReason('QUALITY_ISSUE');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to open dispute';
       toast.error(message);
     } finally {
@@ -451,7 +459,8 @@ export const TaskProgressPage: React.FC = () => {
       toast.success('Task cancelled');
       setShowCancelModal(false);
       setCancelReason('');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message = error?.response?.data?.message || error?.message || 'Failed to cancel task';
       toast.error(message);
     } finally {
@@ -700,6 +709,13 @@ export const TaskProgressPage: React.FC = () => {
                         </span>
                       </div>
                       {dispute.description && <p className="text-sm text-slate-700 mt-2">{dispute.description}</p>}
+                      {(dispute.adminNote || dispute.resolution) && !['OPEN', 'UNDER_REVIEW'].includes(dispute.status) && (
+                        <div className="mt-2 rounded-lg bg-indigo-50 p-2 text-xs text-indigo-800">
+                          <p className="font-semibold">Admin decision</p>
+                          {dispute.adminNote && <p>{dispute.adminNote}</p>}
+                          {dispute.resolution && dispute.resolution !== dispute.adminNote && <p className="text-indigo-700">{dispute.resolution}</p>}
+                        </div>
+                      )}
                       <p className="text-xs text-slate-500 mt-2">
                         Opened by {dispute.openedBy?.name || 'Participant'} · {formatDate(dispute.createdAt)}
                       </p>

@@ -1,0 +1,12 @@
+.venv*/
+venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+data/
+notebooks/
+test_*.py
+conftest.py
+fraud_cases.json
+requirements-dev.txt

@@ -109,7 +109,7 @@ async function listUsers() {
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   });
 
-  // Average rating each user has received, and how many ratings.
+  // Average rating each provider has received, and how many ratings (requesters are not rated).
   const ratings = await prisma.rating.groupBy({
     by: ['toUserId'],
     _avg: { rating: true },
@@ -119,7 +119,7 @@ async function listUsers() {
 
   return users.map(({ providerProfile, ...user }) => {
     const ward = getWard(user.locationId);
-    const rating = ratingByUser.get(user.id);
+    const rating = String(user.role).toUpperCase() === 'PROVIDER' ? ratingByUser.get(user.id) : null;
     return {
       ...user,
       cityId: ward?.cityId ?? null,

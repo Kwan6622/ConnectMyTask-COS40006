@@ -8,6 +8,10 @@ const userLiteSelect = {
   profilePhotoUrl: true,
 };
 
+async function findUserRole(userId) {
+  return prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true } });
+}
+
 async function findTaskForRating(taskId) {
   return prisma.task.findUnique({
     where: { id: taskId },
@@ -114,6 +118,7 @@ async function updateUserRating(userId, value) {
 }
 
 module.exports = {
+  findUserRole,
   findTaskForRating,
   findExistingRating,
   createRating,

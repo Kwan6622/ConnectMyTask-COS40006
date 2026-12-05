@@ -1,0 +1,315 @@
+{
+  "note": "Expected output of src/modules/tasks/riskEvaluator.js. Both the backend and ai-service/fraud.py must match it.",
+  "cases": [
+    {
+      "input": {
+        "category": "HOME_REPAIR",
+        "budget": 100000,
+        "title": "Fix door",
+        "description": "Hinge broken"
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "HIGH",
+        "suspiciousReason": "Budget is unusually low for this type of job",
+        "expectedMinBudget": 350000,
+        "baseExpectedMinBudget": 350000,
+        "riskHints": []
+      }
+    },
+    {
+      "input": {
+        "category": "HOME_REPAIR",
+        "budget": 349000,
+        "title": "Fix door",
+        "description": "Hinge broken"
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "MEDIUM",
+        "suspiciousReason": "Budget is unusually low for this type of job",
+        "expectedMinBudget": 350000,
+        "baseExpectedMinBudget": 350000,
+        "riskHints": []
+      }
+    },
+    {
+      "input": {
+        "category": "HOME_REPAIR",
+        "budget": 350000,
+        "title": "Fix door",
+        "description": "Hinge broken"
+      },
+      "expected": {
+        "isSuspicious": false,
+        "riskLevel": null,
+        "suspiciousReason": null,
+        "expectedMinBudget": 350000,
+        "baseExpectedMinBudget": 350000,
+        "riskHints": []
+      }
+    },
+    {
+      "input": {
+        "category": "cleaning",
+        "budget": 300000,
+        "title": "Deep clean whole house",
+        "description": "Before Tet"
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "MEDIUM",
+        "suspiciousReason": "Task scope suggests a more intensive service than a standard cleaning job. Budget looks unusually low for this task.",
+        "expectedMinBudget": 400000,
+        "baseExpectedMinBudget": 250000,
+        "riskHints": [
+          "Task scope suggests a more intensive service than a standard cleaning job"
+        ]
+      }
+    },
+    {
+      "input": {
+        "category": "CLEANING",
+        "budget": 200000,
+        "title": "Deep cleaning",
+        "description": "URGENT, today please"
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "HIGH",
+        "suspiciousReason": "Task scope suggests a more intensive service than a standard cleaning job. Budget looks unusually low for this task.",
+        "expectedMinBudget": 480000,
+        "baseExpectedMinBudget": 250000,
+        "riskHints": [
+          "Task scope suggests a more intensive service than a standard cleaning job",
+          "Urgent tasks usually require a higher budget"
+        ]
+      }
+    },
+    {
+      "input": {
+        "category": "MOVING",
+        "budget": 800000,
+        "title": "HEAVY sofa",
+        "description": ""
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "MEDIUM",
+        "suspiciousReason": "Task involves extra handling risk or effort. Budget looks unusually low for this task.",
+        "expectedMinBudget": 875000,
+        "baseExpectedMinBudget": 700000,
+        "riskHints": [
+          "Task involves extra handling risk or effort"
+        ]
+      }
+    },
+    {
+      "input": {
+        "category": "MOVING",
+        "budget": 437500,
+        "title": "Move fridge",
+        "description": "up the stairs"
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "MEDIUM",
+        "suspiciousReason": "Task involves extra handling risk or effort. Budget looks unusually low for this task.",
+        "expectedMinBudget": 875000,
+        "baseExpectedMinBudget": 700000,
+        "riskHints": [
+          "Task involves extra handling risk or effort"
+        ]
+      }
+    },
+    {
+      "input": {
+        "category": "MOVING",
+        "budget": 1,
+        "title": "Deep clean then move fragile glass",
+        "description": "urgent install materials included"
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "HIGH",
+        "suspiciousReason": "Task scope suggests a more intensive service than a standard cleaning job. Budget looks unusually low for this task.",
+        "expectedMinBudget": 2184000,
+        "baseExpectedMinBudget": 700000,
+        "riskHints": [
+          "Task scope suggests a more intensive service than a standard cleaning job",
+          "Task involves extra handling risk or effort",
+          "Urgent tasks usually require a higher budget",
+          "Task may require parts or additional materials"
+        ]
+      }
+    },
+    {
+      "input": {
+        "category": "DELIVERY",
+        "budget": 110000,
+        "title": "Giao hàng gấp hôm nay",
+        "description": ""
+      },
+      "expected": {
+        "isSuspicious": false,
+        "riskLevel": null,
+        "suspiciousReason": null,
+        "expectedMinBudget": 100000,
+        "baseExpectedMinBudget": 100000,
+        "riskHints": []
+      }
+    },
+    {
+      "input": {
+        "category": "DELIVERY",
+        "budget": 50000,
+        "title": "Small parcel",
+        "description": ""
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "MEDIUM",
+        "suspiciousReason": "Budget is unusually low for this type of job",
+        "expectedMinBudget": 100000,
+        "baseExpectedMinBudget": 100000,
+        "riskHints": []
+      }
+    },
+    {
+      "input": {
+        "category": "IT_SUPPORT",
+        "budget": 500000,
+        "title": "Install printer",
+        "description": ""
+      },
+      "expected": {
+        "isSuspicious": false,
+        "riskLevel": null,
+        "suspiciousReason": null,
+        "expectedMinBudget": 390000,
+        "baseExpectedMinBudget": 300000,
+        "riskHints": [
+          "Task may require parts or additional materials"
+        ]
+      }
+    },
+    {
+      "input": {
+        "category": "TUTORING",
+        "budget": null,
+        "title": "Math",
+        "description": "Grade 9"
+      },
+      "expected": {
+        "isSuspicious": false,
+        "riskLevel": null,
+        "suspiciousReason": null,
+        "expectedMinBudget": 200000,
+        "baseExpectedMinBudget": 200000,
+        "riskHints": []
+      }
+    },
+    {
+      "input": {
+        "category": "TUTORING",
+        "budget": 0,
+        "title": "Math",
+        "description": "Grade 9"
+      },
+      "expected": {
+        "isSuspicious": false,
+        "riskLevel": null,
+        "suspiciousReason": null,
+        "expectedMinBudget": 200000,
+        "baseExpectedMinBudget": 200000,
+        "riskHints": []
+      }
+    },
+    {
+      "input": {
+        "category": "GARDENING",
+        "budget": 150000,
+        "title": "Cut grass",
+        "description": ""
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "MEDIUM",
+        "suspiciousReason": "Budget is unusually low for this type of job",
+        "expectedMinBudget": 200000,
+        "baseExpectedMinBudget": 200000,
+        "riskHints": []
+      }
+    },
+    {
+      "input": {
+        "category": "",
+        "budget": 99999,
+        "title": "",
+        "description": ""
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "HIGH",
+        "suspiciousReason": "Budget is unusually low for this type of job",
+        "expectedMinBudget": 200000,
+        "baseExpectedMinBudget": 200000,
+        "riskHints": []
+      }
+    },
+    {
+      "input": {
+        "category": " personal_assistant ",
+        "budget": 125000,
+        "title": "Queue for me",
+        "description": "tonight"
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "HIGH",
+        "suspiciousReason": "Urgent tasks usually require a higher budget. Budget looks unusually low for this task.",
+        "expectedMinBudget": 300000,
+        "baseExpectedMinBudget": 250000,
+        "riskHints": [
+          "Urgent tasks usually require a higher budget"
+        ]
+      }
+    },
+    {
+      "input": {
+        "category": "OTHER",
+        "budget": 1,
+        "title": "Clean my glasses",
+        "description": ""
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "HIGH",
+        "suspiciousReason": "Task involves extra handling risk or effort. Budget looks unusually low for this task.",
+        "expectedMinBudget": 250000,
+        "baseExpectedMinBudget": 200000,
+        "riskHints": [
+          "Task involves extra handling risk or effort"
+        ]
+      }
+    },
+    {
+      "input": {
+        "category": "OTHER",
+        "budget": 1,
+        "title": "Reinstall Windows",
+        "description": ""
+      },
+      "expected": {
+        "isSuspicious": true,
+        "riskLevel": "HIGH",
+        "suspiciousReason": "Task may require parts or additional materials. Budget looks unusually low for this task.",
+        "expectedMinBudget": 260000,
+        "baseExpectedMinBudget": 200000,
+        "riskHints": [
+          "Task may require parts or additional materials"
+        ]
+      }
+    }
+  ]
+}

@@ -39,9 +39,12 @@ export const CityWardPicker: React.FC<CityWardPickerProps> = ({ value, onChange,
   const boxRef = useRef<HTMLDivElement>(null);
 
   // Show the saved ward's name once the list has loaded (and after a city change).
-  useEffect(() => {
-    if (selectedWard) setQuery(selectedWard.name);
-  }, [selectedWard]);
+  // Adjusted during render instead of in an effect, so there is no extra render pass.
+  const [shownWardId, setShownWardId] = useState<number | null>(null);
+  if (selectedWard && selectedWard.id !== shownWardId) {
+    setShownWardId(selectedWard.id);
+    setQuery(selectedWard.name);
+  }
 
   useEffect(() => {
     const close = (event: MouseEvent) => {

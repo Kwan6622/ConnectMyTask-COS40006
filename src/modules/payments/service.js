@@ -689,11 +689,135 @@ async function getTaskPaymentHistory(taskId, currentUser) {
   };
 }
 
+/**
+ * Admin dispute settlement: split the escrow between provider and requester.
+ * providerPercent (0-100) is the provider's share of the agreed price. The platform fee is
+ * charged only on the provider's share; the rest of the deposit goes back to the requester
+ * as a (partial) Stripe refund. 100 = normal payout, 0 = full refund.
+ */
+async function settleDisputedEscrow(taskId, currentUser, options = {}) {
+  if (!isAdminRole(currentUser?.role)) {
+    throw Object.assign(new Error('Only an admin can settle a disputed escrow'), { statusCode: 403 });
+  }
+  const task = await paymentsRepository.getTaskById(taskId);
+  if (!task) throw Object.assign(new Error('Task not found'), { statusCode: 404 });
+  const percent = Number(options.providerPercent);
+  if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
+    throw Object.assign(new Error('providerPercent must be a whole number from 0 to 100'), { statusCode: 400 });
+  }
+  if (!['HELD', 'FROZEN'].includes(task.escrowStatus)) {
+    throw Object.assign(new Error('Escrow is not held, so there is nothing to settle'), { statusCode: 409 });
+  }
+  if (percent > 0 && !task.assignedProviderId) {
+    throw Object.assign(new Error('Task has no assigned provider to pay'), { statusCode: 400 });
+  }
+  const deposit = await paymentsRepository.findLatestSuccessfulEscrowDeposit(taskId);
+  if (!deposit) throw Object.assign(new Error('No confirmed escrow deposit'), { statusCode: 409 });
+
+  const amount = Number(task.escrowAmount || deposit.totalAmount || deposit.amount || 0);
+  const settlement = settlementFromDeposit(deposit, amount);
+  const share = percent / 100;
+  const providerPayoutAmount = Math.round(settlement.providerPayoutAmount * share);
+  const platformFeeAmount = Math.round(settlement.platformFeeAmount * share);
+  const refundAmount = settlement.totalAmount - providerPayoutAmount - platformFeeAmount;
+
+  if (providerPayoutAmount > 0 && env.NODE_ENV === 'production') {
+    throw Object.assign(new Error('Stripe Connect payouts are not configured; simulated settlement is disabled in production'), { statusCode: 503 });
+  }
+
+  let stripeRefundId = null;
+  if (refundAmount > 0) {
+    if (!deposit.providerTransactionId) throw Object.assign(new Error('No confirmed Stripe deposit to refund'), { statusCode: 409 });
+    ensureStripeConfigured();
+    try {
+      const currency = deposit.metadata?.currency || (env.STRIPE_CURRENCY || 'vnd').toLowerCase();
+      const refund = await stripe.refunds.create({
+        payment_intent: deposit.providerTransactionId,
+        amount: toStripeAmount(refundAmount, currency),
+      }, { idempotencyKey: `escrow-dispute-refund-${deposit.id}-${percent}` });
+      if (refund.status !== 'succeeded') throw new Error('Refund is not yet confirmed');
+      stripeRefundId = refund.id;
+    } catch (_error) {
+      throw Object.assign(new Error('Stripe refund not confirmed; retry settlement'), { statusCode: 502 });
+    }
+  }
+
+  const now = new Date();
+  const base = {
+    taskId: task.id,
+    payerId: task.createdById,
+    providerId: task.assignedProviderId,
+    totalAmount: settlement.totalAmount,
+    escrowHeldAmount: settlement.escrowHeldAmount,
+    method: 'STRIPE',
+    paidAt: now,
+  };
+  const split = { providerPercent: percent, providerPayoutAmount, platformFeeAmount, refundAmount, settledBy: currentUser.id, reason: options.reason || null };
+  const transactions = [];
+  if (refundAmount > 0) {
+    transactions.push(await paymentsRepository.createPaymentTransaction({
+      ...base,
+      amount: refundAmount,
+      platformFeeAmount: 0,
+      providerPayoutAmount: 0,
+      type: 'ESCROW_REFUND',
+      escrowStatus: 'REFUNDED',
+      lifecycleStatus: 'REFUNDED',
+      status: 'REFUNDED',
+      note: `Dispute settlement: ${100 - percent}% refunded to requester`,
+      metadata: { ...split, stripeRefundId },
+    }));
+  }
+  if (providerPayoutAmount > 0) {
+    transactions.push(await paymentsRepository.createPaymentTransaction({
+      ...base,
+      amount: providerPayoutAmount,
+      platformFeeAmount,
+      providerPayoutAmount,
+      type: 'ESCROW_RELEASE',
+      escrowStatus: 'RELEASED',
+      lifecycleStatus: 'RELEASED',
+      status: 'SUCCESS',
+      heldAt: task.escrowHeldAt || null,
+      releasedAt: now,
+      note: `Dispute settlement: ${percent}% paid to provider (TEST/DEMO simulated payout)`,
+      metadata: { ...split, releaseMode: 'SIMULATED_DEMO', realStripeTransfer: false },
+    }));
+  }
+
+  const paid = providerPayoutAmount > 0;
+  await paymentsRepository.updatePaymentStatus(deposit.id, paid
+    ? { escrowStatus: 'RELEASED', lifecycleStatus: 'RELEASED', releasedAt: now }
+    : { escrowStatus: 'REFUNDED', lifecycleStatus: 'REFUNDED' });
+
+  const updatedTask = await paymentsRepository.updateTaskState(task.id, paid ? {
+    status: 'PAID',
+    escrowStatus: 'RELEASED',
+    paymentStatus: 'RELEASED',
+    escrowReleasedAt: now,
+  } : {
+    status: 'CANCELLED',
+    escrowStatus: 'REFUNDED',
+    paymentStatus: 'REFUNDED',
+    canceledAt: now,
+    cancellationReason: options.reason || 'Refunded by admin dispute decision',
+  });
+
+  await createActivity(task.id, currentUser.id, 'ESCROW_DISPUTE_SETTLED',
+    `Dispute settled: provider ${percent}%, requester refund ${100 - percent}%.`, split);
+  await notifyParticipants(updatedTask,
+    `Dispute settled for task "${updatedTask.title}": provider receives ${percent}% (${providerPayoutAmount.toLocaleString('en-US')} VND), requester is refunded ${refundAmount.toLocaleString('en-US')} VND.`,
+    currentUser.id);
+
+  return { task: updatedTask, transactions, split };
+}
+
 module.exports = {
   createCheckoutPayment,
   confirmStripeSession,
   releaseEscrowForTask,
   refundEscrowForTask,
+  settleDisputedEscrow,
   handleWebhook,
   listMyPayments,
   getTaskPaymentHistory,
@@ -721,7 +845,7 @@ async function settleDeposit(session, payment, task) {
 }
 
 const { withTaskLock } = require('../../database/taskTransaction');
-for (const name of ['releaseEscrowForTask', 'refundEscrowForTask']) {
+for (const name of ['releaseEscrowForTask', 'refundEscrowForTask', 'settleDisputedEscrow']) {
   const action = module.exports[name];
   module.exports[name] = (taskId, ...args) => withTaskLock(taskId, () => action(taskId, ...args));
 }

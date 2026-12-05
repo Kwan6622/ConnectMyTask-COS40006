@@ -446,13 +446,14 @@ describe('P7 Get paid, disputes and ratings', () => {
     assert.equal(res.status, 201);
   });
 
-  test('P7.6 FR-B4 provider rates the requester after the task is paid', {
-    todo: 'GAP: ratings/service.js rejects PAID tasks (400) and resolveRatingDirection only allows REQUESTER_TO_PROVIDER (403)',
-  }, async () => {
+  test('P7.6 requesters are not rated: a provider cannot rate the requester and requesters have no rating page', async () => {
     const { requester, provider } = await pair();
-    const { task } = await p.advanceTask('PAID', { requester, provider });
+    const { task } = await p.advanceTask('PENDING_CONFIRMATION', { requester, provider });
     const res = await p.api('POST', '/api/ratings', { token: provider.token, body: { taskId: task.id, rating: 4, comment: 'Clear instructions' } });
-    assert.equal(res.status, 201);
+    assert.ok([400, 403].includes(res.status), `expected refusal, got ${res.status}`);
+    assert.equal((await p.api('GET', `/api/users/${requester.id}/ratings`)).status, 404);
+    const profile = await p.api('GET', `/api/users/${requester.id}`, { token: provider.token });
+    if (profile.status === 200) assert.equal(profile.body.rating, undefined);
   });
 });
 

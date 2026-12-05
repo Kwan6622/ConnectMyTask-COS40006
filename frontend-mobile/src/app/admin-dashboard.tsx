@@ -10,6 +10,7 @@ import { useAuthStore } from "@/store/authStore";
 import { colors, radius } from "@/theme/tokens";
 import { formatCurrency, getMoneyStatusVariant, getStatusVariant, isAdmin } from "@/utils/taskUtils";
 import { Badge } from "@/components/Badge";
+import { DisputeSettlement } from "@/components/DisputeSettlement";
 
 type AdminTab = "overview" | "users" | "tasks" | "certificates" | "payments" | "disputes" | "support";
 
@@ -343,7 +344,7 @@ export default function AdminDashboardScreen(): React.ReactElement {
               <Text style={styles.itemMeta}>{item.email}</Text>
               <Text style={styles.itemMeta}>Status: {item.status} · Tasks: {item._count?.tasksCreated || 0} · Disputes: {item._count?.disputesOpened || 0}</Text>
               <Text style={styles.itemMeta}>
-                {item.location || "No city set"} · {item.ratingCount > 0 ? `★ ${Number(item.averageRating).toFixed(1)} (${item.ratingCount} rating${item.ratingCount === 1 ? "" : "s"})` : "No ratings yet"}
+                {item.location || "No city set"}{String(item.role).toUpperCase() !== "PROVIDER" ? "" : item.ratingCount > 0 ? ` · ★ ${Number(item.averageRating).toFixed(1)} (${item.ratingCount} rating${item.ratingCount === 1 ? "" : "s"})` : " · No ratings yet"}
               </Text>
               {String(item.role).toUpperCase() === "PROVIDER" ? (
                 item.verifiedDocuments?.length > 0 ? (
@@ -545,6 +546,8 @@ export default function AdminDashboardScreen(): React.ReactElement {
               <Text style={styles.itemMeta}>{dispute.reason}: {dispute.description || "No description"}</Text>
               <Text style={styles.itemMeta}>Status: {dispute.status} · Escrow: {dispute.task?.escrowStatus || "NONE"}</Text>
               {dispute.status === "OPEN" ? <Button title="Start Review" size="sm" variant="outline" onPress={() => void handleReviewDispute(dispute)} /> : null}
+              {dispute.adminNote && !["OPEN", "UNDER_REVIEW"].includes(dispute.status) ? <Text style={styles.itemMeta}>Decision: {dispute.adminNote}</Text> : null}
+              {["OPEN", "UNDER_REVIEW"].includes(dispute.status) && dispute.task?.status === "DISPUTED" ? <DisputeSettlement dispute={dispute} onDone={() => void loadAdminData()} /> : null}
             </View>)}
           </View>
         </Card>

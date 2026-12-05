@@ -249,7 +249,9 @@ Copy `.env.example` to `.env` and adjust as needed:
 - `NODE_ENV` – `development` | `production`
 - `PORT` – HTTP port (default `4000`)
 - `DATABASE_URL` – Postgres connection string (Prisma)
-- `AI_SERVICE_URL` – Base URL of external AI service (e.g. `http://ai-service`)
+- `AI_SERVICE_URL` – Base URL of the AI service (local: `http://127.0.0.1:8000`)
+- `AI_SERVICE_KEY` – shared secret sent as `X-AI-Key`; must equal `AI_SERVICE_KEY` in `ai-service/.env`
+- `AI_SERVICE_TIMEOUT_MS` – AI call timeout (default `2500`); on failure the JS rule engine answers
 
 ### Database & Prisma
 
@@ -386,7 +388,7 @@ Flow:
 1. Fetch task from DB.
 2. Call external AI service:
 
-   - **URL**: `POST ${AI_SERVICE_URL}/recommend`
+   - **URL**: `POST ${AI_SERVICE_URL}/v1/pricing/estimate` (header `X-AI-Key`; answers in VND)
    - **Payload**:
 
    ```json
@@ -420,24 +422,24 @@ Flow:
 
 ### Docker Usage
 
-Build the image:
+`docker-compose.yml` runs the backend API and the AI service together. The database stays external (Neon).
+
+1. Put the backend settings in `.env` (copy `.env.example`): `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `JWT_SECRET`, `TASK_PIN_SECRET`, and a long random `AI_SERVICE_KEY`.
+2. Start both services:
 
 ```bash
-docker build -t connectmytask-api .
+docker compose up --build -d
+docker compose ps        # both services should show (healthy)
+docker compose logs -f api
 ```
 
-Run the container (with Postgres available and envs set):
-
-```bash
-docker run -p 4000:4000 \
-  -e DATABASE_URL="postgresql://postgres:postgres@host.docker.internal:5432/connectmytask?schema=public" \
-  -e AI_SERVICE_URL="http://ai-service" \
-  --name connectmytask-api \
-  connectmytask-api
-```
+- The API listens on `http://localhost:4000`.
+- The AI service has no published port: only the API reaches it, at `http://ai-service:8000` with `X-AI-Key`.
+- Migrations are not run on start. Apply them yourself with `npm run prisma:migrate:deploy`.
+- Stop with `docker compose down`.
 
 You can then point:
 
 - **Frontend (React)** at `http://localhost:4000/api/...`
-- **AI Service (FastAPI)** at the host / network name you configure in `AI_SERVICE_URL`
+- **AI Service (FastAPI)**: set by `AI_SERVICE_URL` (compose sets it to `http://ai-service:8000`)
 - **Mobile app** at the backend API URL; the assigned provider's app sends authenticated GPS updates to `/api/tracking/update` while sharing is enabled.

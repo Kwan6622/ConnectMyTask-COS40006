@@ -9,6 +9,7 @@ import { TASK_CATEGORIES } from '../constants';
 import { uploadImageToCloudinary } from '../utils/cloudinaryUpload';
 import { formatVnd } from '../utils';
 import type { RepostSuggestion, Task } from '../types';
+import { asApiError } from '../utils/apiError';
 
 /** ISO date -> value for <input type="datetime-local"> in local time. */
 function toLocalInput(value?: string | Date | null): string {
@@ -76,7 +77,8 @@ export const RepostTaskPage: React.FC = () => {
     try {
       const uploaded = await Promise.all(files.map((file) => uploadImageToCloudinary(file)));
       setImageUrls((current) => [...current, ...uploaded].slice(0, 3));
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.message || 'Image upload failed');
     } finally {
       setIsUploading(false);
@@ -109,7 +111,8 @@ export const RepostTaskPage: React.FC = () => {
       });
       toast.success('Task reposted. Providers can bid again.');
       navigate(`/tasks/${id}`);
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const details = error?.response?.data?.details;
       toast.error(error?.response?.data?.message || (Array.isArray(details) && details[0]?.message) || 'Could not repost the task');
     } finally {
@@ -125,7 +128,8 @@ export const RepostTaskPage: React.FC = () => {
       await api.tasks.deletePermanently(id);
       toast.success('Task deleted');
       navigate('/my-tasks');
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       toast.error(error?.response?.data?.message || 'Could not delete the task');
       setIsDeleting(false);
     }

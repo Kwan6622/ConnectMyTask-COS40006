@@ -1,0 +1,14 @@
+# Keep secrets, frontends and tests out of the backend image.
+.env
+.env.*
+!.env.example
+**/.env
+node_modules/
+**/node_modules/
+.git/
+frontend-web/
+frontend-mobile/
+ai-service/
+test_folder/
+coverage/
+*.log

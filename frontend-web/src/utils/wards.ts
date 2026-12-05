@@ -104,17 +104,16 @@ export function useCities() {
 }
 
 export function useWards(cityId: number | null | undefined) {
-  const [wards, setWards] = useState<Ward[]>([]);
-  const [loading, setLoading] = useState(false);
+  // Remember which city the loaded list belongs to; while it differs from cityId the list is loading.
+  const [loaded, setLoaded] = useState<{ cityId: number | null; wards: Ward[] }>({ cityId: null, wards: [] });
   useEffect(() => {
+    if (!cityId) return undefined;
     let active = true;
-    if (!cityId) { setWards([]); return undefined; }
-    setLoading(true);
     loadWards(cityId)
-      .then((list) => active && setWards(list))
-      .catch(() => active && setWards([]))
-      .finally(() => active && setLoading(false));
+      .then((list) => { if (active) setLoaded({ cityId, wards: list }); })
+      .catch(() => { if (active) setLoaded({ cityId, wards: [] }); });
     return () => { active = false; };
   }, [cityId]);
-  return { wards, loading };
+  const ready = Boolean(cityId) && loaded.cityId === cityId;
+  return { wards: ready ? loaded.wards : [], loading: Boolean(cityId) && !ready };
 }

@@ -18,6 +18,13 @@ function normalizeRole(role) {
   return String(role || '').toUpperCase();
 }
 
+/** Only providers are rated; drop the rating field from everyone else. */
+function withoutRequesterRating(user) {
+  if (!user || normalizeRole(user.role) === 'PROVIDER') return user;
+  const { rating: _rating, ...rest } = user;
+  return rest;
+}
+
 function assertAuthenticated(user) {
   if (!user?.id) {
     const err = new Error('Unauthorized');
@@ -60,7 +67,7 @@ async function getUserById(id) {
   }
 
   return {
-    ...user,
+    ...withoutRequesterRating(user),
     providerRatingSummary,
   };
 }
@@ -70,10 +77,56 @@ async function getMyProfile(currentUser) {
   const user = await userRepository.getUserById(currentUser.id);
   if (!user) throw Object.assign(new Error('User not found'), { statusCode: 404 });
   return {
-    ...withCity(userRepository.toSafePrivateUser(user)),
+    ...withoutRequesterRating(withCity(userRepository.toSafePrivateUser(user))),
     // Shown on the profile: how many warnings the account has and why.
     warningLimit: warnings.WARNING_LIMIT,
     warnings: await warnings.listWarnings(user.id),
+  };
+}
+
+// Profile another signed-in member may see (requester <-> provider). No contact details,
+// address or private certificate files. Only providers are rated, so a requester's
+// profile carries no rating or reviews.
+async function getPublicProfile(id, currentUser) {
+  assertAuthenticated(currentUser);
+  if (!['REQUESTER', 'PROVIDER', 'ADMIN'].includes(normalizeRole(currentUser.role))) {
+    throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+  }
+  const user = await userRepository.getPublicUserById(id);
+  const role = normalizeRole(user?.role);
+  if (!user || !['REQUESTER', 'PROVIDER'].includes(role)) {
+    throw Object.assign(new Error('Profile not found'), { statusCode: 404 });
+  }
+  const isProvider = role === 'PROVIDER';
+  const [summary, completedTasks] = await Promise.all([
+    isProvider ? userRepository.getLatestProviderRatingsSummary(id) : null,
+    userRepository.countCompletedTasks(id, role),
+  ]);
+  const profile = isProvider ? user.providerProfile : null;
+  return {
+    id: user.id,
+    name: user.name,
+    role,
+    profilePhotoUrl: user.profilePhotoUrl || null,
+    bio: user.bio || profile?.shortBio || null,
+    skills: user.skills || null,
+    memberSince: user.createdAt,
+    completedTasks,
+    specialties: profile?.specialties || [],
+    certificates: (profile?.certificates || [])
+      .filter((cert) => cert.verificationStatus === 'VERIFIED')
+      .map((cert) => ({ id: cert.id, title: cert.title, certificateType: cert.certificateType })),
+    averageRating: isProvider ? Number(summary?.averageRating || 0) : null,
+    reviewCount: isProvider ? Number(summary?.totalReviews || 0) : null,
+    reviews: isProvider
+      ? (summary?.latestComments || []).map((review) => ({
+        id: review.id,
+        rating: review.rating,
+        comment: review.comment || '',
+        createdAt: review.createdAt,
+        reviewerName: review.fromUser?.name || 'Member',
+      }))
+      : [],
   };
 }
 
@@ -185,6 +238,7 @@ async function locateHome(wardId, streetAddress) {
 }
 
 module.exports = {
+  getPublicProfile,
   createUser,
   getUserById,
   getMyProfile,

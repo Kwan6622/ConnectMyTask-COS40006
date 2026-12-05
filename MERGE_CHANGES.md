@@ -276,6 +276,155 @@ Không cần train AI: mỗi task đã có tọa độ chính xác, mỗi phư�
   - nếu không có lý do nào ở trên: "Open for bids" / "Taking bids now"
 - **Giao diện**: thẻ gợi ý có viền màu chàm và một nhãn nhỏ nằm trên cạnh trên bên trái, ghi tối đa 2 lý do. Có trên web (Browse Tasks → Suggested) và mobile (màn Suggested tasks).
 
+### 4.5s Xem profile của nhau (port từ MERGE-CMT 935e97a) (2026-12-05)
+
+- OPTIMIZED được tách ra trước commit `935e97a` "feat: add mutual public profile viewing" của MERGE-CMT, nên bấm vào provider đang bid không xem được gì. Đã port sang và chỉnh lại theo 4.5r.
+- Backend: `GET /api/users/:id/public-profile` (cần đăng nhập). Trả tên, vai trò, ảnh, bio, ngày tham gia, số task đã xong. Với provider có thêm kỹ năng/chuyên môn, chứng chỉ đã xác minh (không có link file), điểm và 5 đánh giá mới nhất (chỉ tên người chấm). Với requester thì `averageRating`/`reviewCount` là `null`, không có review hay chứng chỉ (chỉ provider được chấm). Không trả email, số điện thoại, địa chỉ. Admin hoặc user không tồn tại thì 404.
+- Web: trang `/users/:id` (`PublicProfilePage`). Tên provider trong danh sách bid, tên requester và provider được giao ở trang chi tiết task, và tên requester ở Provider Dashboard giờ là link.
+- Mobile: màn hình `public-profile`. Ở task detail, tên provider trong bid bấm được; có link "View requester profile" và "View assigned provider profile".
+- Test: thêm 1 unit test trong `users/profile.test.js` (cả hai chiều xem, không lộ dữ liệu riêng, requester không có rating, 401/403/404).
+
+### 4.5r Khiếu nại: chia tiền theo mức độ, cảnh cáo; bỏ đánh giá requester; ESLint web (2026-12-05)
+
+- **Admin xử lý khiếu nại bằng `action: SETTLE`** (`PATCH /api/tasks/:id/disputes/:disputeId/review`). Admin chọn:
+  - `finding`: khiếu nại đúng (`VALID`) hay sai (`INVALID`).
+  - `severity`: mức độ nghiêm trọng, quyết định % bồi thường mặc định. Nhẹ (`MINOR`) 25%, vừa (`MODERATE`) 50%, nặng (`SERIOUS`) 75%, rất nặng (`CRITICAL`) 100%.
+  - `compensationPercent`: sửa % nếu cần.
+  - `warnAtFault`: có cảnh cáo bên có lỗi không. Mặc định là có, trừ mức Nhẹ.
+  - `resolution`: lý do quyết định (bắt buộc).
+  - Logic nằm trong `src/modules/tasks/disputeSettlement.js`.
+- **Khiếu nại đúng**: người khiếu nại được bồi thường % giá đã thoả thuận.
+  - Requester khiếu nại: requester được hoàn % đó, provider nhận phần còn lại.
+  - Provider khiếu nại (ví dụ requester không xác nhận): provider nhận % đó, requester được hoàn phần còn lại.
+  - Bên kia bị cảnh cáo (dùng hệ thống 3 cảnh cáo khoá 3 ngày sẵn có).
+- **Khiếu nại sai**: không ai được bồi thường, người khiếu nại bị cảnh cáo, tiền vẫn giữ trong escrow.
+  - Task quay lại đúng chỗ đang dừng. Nếu provider đã báo xong 100% thì quay về `PENDING_CONFIRMATION`, nên quy tắc tự trả tiền sau 24 giờ vẫn áp dụng.
+- **Tiền**: `paymentService.settleDisputedEscrow()` chia escrow.
+  - Phí nền tảng chỉ tính trên phần của provider.
+  - Phần của requester hoàn qua Stripe dưới dạng **hoàn một phần** (`amount`).
+  - Phần của provider ghi `ESCROW_RELEASE` (trả tiền mô phỏng, như trước).
+  - Provider nhận được tiền thì task thành `PAID`; 0% thì task `CANCELLED` và `REFUNDED`.
+  - Chưa đặt cọc mà khiếu nại đúng thì task bị huỷ, không có tiền nào chuyển.
+- **Nhật ký và hiển thị**:
+  - `DISPUTE_SETTLED` ghi kết luận, mức độ, %, ai bị cảnh cáo và cách chia tiền.
+  - `dispute.adminNote` lưu tóm tắt quyết định; requester và provider thấy "Admin decision" trên trang tiến độ (web và mobile).
+  - Không đổi database.
+- **Sửa P7.3**: `RELEASE_ESCROW` trên task đang khiếu nại (trạng thái `DISPUTED`, escrow `FROZEN`) bị luồng giải ngân thường từ chối với lỗi 409. Giờ xử lý như chia 100% cho provider.
+- **Giao diện admin**: `DisputeSettlement` (web: `components/task/DisputeSettlement.tsx`, mobile: `components/DisputeSettlement.tsx`).
+  - Chọn đúng/sai, mức độ (điền sẵn %), xem trước số tiền mỗi bên, bật/tắt cảnh cáo (hiện số cảnh cáo hiện tại), nhập lý do, có bước xác nhận.
+  - Danh sách khiếu nại của admin trả thêm tên, số cảnh cáo của hai bên và `escrowAmount`.
+- **Test**: `test_folder/dispute.flow.test.js` gồm D1–D4, 13 ca. Đã thêm vào `test:flows`. Harness ghi lại các lần gọi hoàn tiền Stripe.
+- **Bỏ đánh giá requester**:
+  - Chỉ provider có điểm đánh giá. Bỏ `rating` khỏi thông tin requester trong task (`requesterSelect`) và khỏi profile của người không phải provider.
+  - `GET /api/users/:id/ratings` trả 404 với người không phải provider. Danh sách user của admin chỉ hiện sao cho provider.
+  - Web: bỏ sao và số review của requester trên trang chi tiết task. Mobile: profile requester không còn ô "Reviews" và không gọi API rating.
+  - Test P7.6 cũ (todo "provider chấm requester") đã đổi thành test kiểm tra requester không có đánh giá.
+  - Sửa lỗi không chấm được provider: `ratings/service.js` trước chỉ nhận task `COMPLETED`, nhưng xác nhận hoàn thành (và auto payout 24h) đưa task thẳng lên `PAID`. Giờ nhận `COMPLETED`, `AWAITING_PAYMENT`, `PAID`; mỗi task chỉ chấm một lần (409 nếu chấm lại). Web `MyTasksPage` hiện nút "Rate Provider" cho các trạng thái này (TaskDetailPage và mobile đã cho sẵn). R8.3 hết todo, thêm R8.4.
+  - Migration `20261205120000_remove_requester_ratings` xoá các đánh giá gửi cho người không phải provider và đặt `rating` của họ về 0. **Chưa chạy trên Neon**. Kiểm tra chỉ đọc: Neon có 0 đánh giá như vậy (tổng 2, đều cho provider).
+- **ESLint web: 100 lỗi + 9 cảnh báo → 0**:
+  - `utils/apiError.ts` (`asApiError`, `getErrorMessage`) thay 43 chỗ `catch (error: any)`.
+  - `types/admin.ts` gán kiểu cho trang Admin.
+  - Payload API dùng kiểu `object`. `myBids: Bid[]`; task gợi ý `Task[]`; bỏ `(bid as any)`.
+  - Xoá hook `useAsync` không ai dùng.
+  - React hooks:
+    - `Input`: dùng `useId` thay `Math.random`.
+    - `CityWardPicker`: đồng bộ tên phường ngay khi render, không qua effect.
+    - `useWards`: không gọi setState đồng bộ trong effect.
+    - `RegisterPage`: dùng `useWatch`.
+    - Thêm các dependency còn thiếu.
+  - Bỏ export thừa trong `Button` và `ProviderCancel`. Bỏ import thừa trong `frontend-web/services/api.ts` (file cũ, không ai dùng).
+  - Kiểm tra: `npm run build` của web chạy được; trang Đăng ký chạy thử trong trình duyệt không có lỗi React.
+
+### 4.5q AI service riêng, phase 4: Docker và compose (2026-12-05)
+
+- **`ai-service/Dockerfile`**:
+  - Dùng `python:3.10-slim` và chỉ cài `requirements.txt`.
+  - Image chỉ chứa `pricing.py`, `fraud.py` và `models/`, không kèm data, notebook hay test (xem `ai-service/.dockerignore`).
+  - Chạy bằng user thường (không phải root), có healthcheck `/health`.
+- **`Dockerfile` của backend được sửa**:
+  - Dùng `npm ci --omit=dev` theo lockfile.
+  - Cài `openssl`, vì Prisma trên Alpine cần.
+  - Chỉ copy `src`, `database` và `prisma.config.ts`. Chạy bằng user `node`, có healthcheck `/health`.
+  - **`.dockerignore` mới ở thư mục gốc**: trước đây `COPY . .` chép cả `.env` (lộ bí mật vào image), `node_modules` của máy Windows và hai frontend.
+- **`docker-compose.yml`**:
+  - Gồm 2 service, `api` (cổng 4000) và `ai-service`. `ai-service` **không mở cổng ra ngoài**, chỉ `api` gọi được qua `http://ai-service:8000`.
+  - `AI_SERVICE_KEY` lấy từ `.env`. Thiếu biến này thì compose dừng và báo lỗi.
+  - `api` không chờ AI khởi động xong, vì trong lúc chờ đã có luật JS trả lời.
+  - Không tự chạy migration trên Neon.
+- **Đã chạy thật** bằng Docker Desktop 29.9, với một file env tạm và DB giả:
+  - Cả 2 container đều healthy; AI load đúng model đã train sẵn.
+  - Từ trong container `api`: giá trả về từ `python-ai-engine` (420k–700k VND); fraud trả từ `ai-service` (MEDIUM, `BUDGET_UNDER_HALF_AI_ESTIMATE`); gọi thiếu khoá bị 401.
+  - Image: api khoảng 880 MB, ai-service khoảng 680 MB.
+
+### 4.5p AI service riêng, phase 3: fraud thông minh hơn (2026-12-05)
+
+- **`/v1/fraud/score` có 2 lớp** (`ai-service/fraud.py`, service 1.3.0):
+  - **Luật**: giống hệt bên backend, trả trong trường `rules`. Bộ ca `fraud_cases.json` kiểm tra lớp này.
+  - **Tín hiệu**: mỗi tín hiệu cộng điểm. Đủ 0,35 điểm thì MEDIUM, đủ 0,6 thì HIGH.
+  - Mức cuối cùng là mức cao hơn của hai lớp. Tín hiệu chỉ nâng mức, **không bao giờ hạ mức** của luật.
+- **Các tín hiệu**:
+  - **So với giá AI** (dùng chính Pricing AI): dưới một nửa mức giá thấp nhất AI ước tính được 0,4 điểm; dưới mức thấp nhất được 0,2.
+  - **Tài khoản mới**: dưới 1 ngày 0,2; dưới 7 ngày 0,1.
+  - **Cảnh cáo đang có** (`User.warningCount`): 0,15 mỗi cái, tối đa 0,3.
+  - **Đăng nhiều task trong 24 giờ**: từ 5 task 0,25; từ 3 task 0,1.
+  - **Mô tả trùng y hệt với task khác** trong 30 ngày, chỉ xét mô tả từ 20 ký tự: trùng với 2 task trở lên 0,25; với 1 task 0,15.
+  - Ví dụ: chỉ hơi thấp hơn giá AI thì không bị gắn cờ. Dưới một nửa giá AI thì MEDIUM. Dưới một nửa giá AI và tài khoản mới tạo thì HIGH.
+- **Response** thêm `reasons`, `signals` (mã, điểm, lý do), `signalScore`, `priceEstimate`, `rules`, `modelVersion` (`rules-…+signals-…`). `suspiciousReason` ghép 2 lý do mạnh nhất.
+- **Backend**:
+  - `taskRepository.getRequesterRiskSignals()` lấy dữ liệu tài khoản bằng 3 truy vấn chạy song song. Đã chạy thử chỉ đọc trên Neon.
+  - `assessTaskRisk(task, { userId, excludeTaskId, location })` gửi dữ liệu đó trong `signals`.
+  - Khi ngắt mạch đang mở, backend không truy vấn tín hiệu, vì chỉ AI dùng đến.
+  - Nhật ký `TASK_CREATED` và `TASK_REPOSTED` ghi thêm `riskSignals`.
+  - Khi AI tắt, chỉ luật quyết định, như phase 2.
+- **Test**:
+  - Python: 23/23, gồm "không bao giờ hạ mức của luật" và các tổ hợp tín hiệu.
+  - Node unit: thêm 2 test (gửi tín hiệu; không truy vấn khi AI tắt).
+  - Flow: thêm F5.1–F5.3 trong `fraud.flow.test.js`.
+- **Chưa làm**: IsolationForest. Cần dữ liệu thật đã được admin xác nhận là gian lận hay không, nên để sau khi có đủ log `riskSignals`.
+
+### 4.5o AI service riêng, phase 2: Fraud API (2026-12-05)
+
+- **Python**: `ai-service/fraud.py` thêm `POST /v1/fraud/score` (cần `X-AI-Key`).
+  - Chép nguyên luật từ `riskEvaluator.js`: ngưỡng tối thiểu theo danh mục và hệ số theo từ khoá.
+  - Làm tròn kiểu `Math.round` của JS, vì `round()` của Python làm tròn về số chẵn.
+  - Trả cùng các trường như bên JS, thêm `score` (0 = đúng mức tối thiểu, 1 = ngân sách bằng 0) và `rulesVersion`.
+  - `/health` báo `fraudRules`. Phiên bản service lên 1.2.0.
+- **Node**: `assessTaskRisk()` (async) trong `riskEvaluator.js` gọi AI trước. Khi AI tắt, chậm, khoá sai hoặc trả dữ liệu sai dạng thì dùng `evaluateTaskRisk` như cũ.
+  - Dùng ở 4 chỗ: tạo task, sửa task, đăng lại task, gợi ý khi đăng lại (`buildRepostSuggestions` giờ là async).
+  - Nhật ký `TASK_CREATED` và `TASK_REPOSTED` ghi thêm `riskSource` (`ai-service` hoặc `rule-fallback`) và `riskModelVersion`. Không đổi database.
+- **Ngắt mạch**: lỗi kết nối hoặc timeout làm backend bỏ qua AI service trong 30 giây, để mỗi lần đăng task không phải chờ timeout lại. Lỗi 401 không kích hoạt ngắt mạch.
+- **Test đối chiếu**:
+  - `ai-service/fraud_cases.json` gồm 18 ca (13 bị gắn cờ), là kết quả của luật JS.
+  - Python (`test_api.py`) và Node (`src/modules/tasks/riskAssess.test.js`) đều phải khớp file này.
+  - Chạy thật với uvicorn: 18/18 ca giống luật JS, cả 18 đều đi qua AI service.
+
+### 4.5n AI service riêng, phase 1: giá VND, /health, khoá X-AI-Key (2026-12-05)
+
+- **Vấn đề**: `ai-service/pricing.py` trả giá bằng SGD, còn backend chỉ dùng thẳng khi nhận VND. Vì vậy giá AI gần như bị bỏ qua: chỉ trộn 20% sau khi nhân tỷ giá cứng ×26 000. Service cũng không có `/health`, CORS mở cho mọi origin, còn `/api/ai/predict-price` không cần đăng nhập.
+- **Giá VND ngay trong Python**:
+  - Model vẫn tính bằng SGD (dữ liệu Singapore), sau đó quy ra VND theo hệ số mặt bằng giá `VND_PER_SGD_MARKET`, mặc định 7 500, làm tròn 10 000 VND.
+  - Không dùng tỷ giá thật vì sẽ ra giá quá cao. Ví dụ dọn căn hộ 76 SGD × 26 000 ≈ 2 triệu, trong khi luật JS cho khoảng 570k.
+  - Số 7 500 là trung vị tỷ lệ giữa giá luật JS và giá model trên 6 việc mẫu.
+  - Response giữ `sgdEstimate` (số gốc từ model) và `model` (mode, phiên bản sklearn).
+- **Endpoint**:
+  - `GET /health` mở công khai, cho Docker/uptime check.
+  - `POST /v1/pricing/estimate` là endpoint mới mà backend gọi. `/recommend` và `/predict-price` cũ vẫn chạy.
+- **Bảo mật**:
+  - Biến `AI_SERVICE_KEY` (đặt trong `ai-service/.env` hoặc env thật) bắt mọi POST phải có header `X-AI-Key` đúng, nếu không trả 401.
+  - CORS tắt, trừ khi đặt `AI_CORS_ORIGINS`.
+  - Backend gửi khoá từ `AI_SERVICE_KEY` trong `.env` gốc, với timeout `AI_SERVICE_TIMEOUT_MS` (mặc định 2 500 ms).
+  - Khoá sai, AI tắt hoặc AI chậm thì backend dùng luật JS (`rule-engine-fallback`), nên đăng task không bao giờ bị chặn.
+- `/api/ai/predict-price` và `/api/ai/recommend/:taskId` giờ cần đăng nhập và giới hạn 20 lần/phút mỗi người.
+- `budgetEngine.js` chỉ nhân ×26 000 khi AI trả SGD (bản cũ); câu trả lời VND không nhân nữa.
+- **scikit-learn 1.3.0 → 1.3.2**:
+  - Windows Smart App Control chặn DLL `_gradient_boosting` của wheel 1.3.0.
+  - 1.3.2 load `pricing_bundle.pkl` (pickle từ 1.3.0) bình thường; cảnh báo lệch phiên bản đã bị nuốt, còn `/health` ghi `trainedWithSklearn`.
+  - `pytest`, `httpx<0.28` và `jupyter` chuyển sang `requirements-dev.txt`.
+- **Test**:
+  - Python: `conftest.py` thêm fixture `client` (trước đây pytest báo thiếu fixture) và `test_api.py` (health, giá VND, khoá, CORS). Kết quả 13/13.
+  - Node: `src/modules/ai-integration/service.test.js` (dùng giá VND trực tiếp, gửi khoá, fallback khi AI tắt).
+- **Hạn chế đã biết**: model đoán sai một số loại việc, ví dụ "Move house" bị đoán là `HOUSE_CLEANING`. Phải sửa bằng dữ liệu hoặc train lại; phase 1 không đụng.
+
 ### 4.5l Góp ý client: provider huỷ, hết hạn có bid, chat, một việc một lúc, lịch làm việc (2026-12-04)
 
 - **Provider huỷ task** (`POST /api/tasks/:id/provider-cancel`, `providerCancelTask` trong `tasks/service.js`):
@@ -403,15 +552,17 @@ npx prisma migrate deploy
 
 | Lệnh | Kết quả |
 |---|---|
-| `npm run test:unit` | 80 pass, 1 todo |
-| `npm run test:flows` (requester, provider, fraud, warnings) | 99 pass, **1 fail** (P7.3), 3 todo |
+| `npm run test:unit` | 98 pass, 1 todo (2026-12-05) |
+| `npm run test:flows` (requester, provider, fraud, warnings, pin, feedback, dispute) | 136 pass, 0 fail, 1 todo (F4.2) (2026-12-05) |
+| `ai-service`: `pytest` | 23/23 pass |
+| `frontend-web`: `npx eslint .` | 0 problems |
 | `frontend-web`: `npm run build` | OK |
 | `frontend-mobile`: `npx jest` | 4/4 pass |
 
 ## 7. Lỗi và hạn chế còn lại
 
-1. **Lỗi từ main (`6d27a56`), làm fail test P7.3:** admin xử lý tranh chấp với `action: RELEASE_ESCROW` nhận 409. `releaseEscrowForTask` chỉ cho release khi task ở `COMPLETED`/`HELD`, trong khi task đang tranh chấp ở `DISPUTED`/`FROZEN`, nên provider thắng tranh chấp không nhận được tiền. Cần báo dbao51.
-2. **Rating** (2 test `todo`): rating chỉ cho phép khi task ở `COMPLETED`, nhưng release thành công thì task lên `PAID` ngay.
+1. ~~**Lỗi từ main (`6d27a56`), làm fail test P7.3**~~: đã sửa ở mục 4.5r (`RELEASE_ESCROW` trên task đang khiếu nại giờ chia 100% cho provider).
+2. ~~**Rating requester → provider**~~ **Đã sửa (4.5r):** trước đây chỉ cho chấm khi task ở `COMPLETED`, nhưng xác nhận hoàn thành đưa task lên `PAID` ngay nên không ai chấm được. Giờ chấm được ở `COMPLETED`, `AWAITING_PAYMENT` và `PAID`; R8.3, R8.4 pass.
 3. **Xác minh địa chỉ:**
    - Số nhà trên các đoạn đường đánh số trùng (ví dụ Trần Hưng Đạo ở Q1 và Q5) chỉ được nhận ở đoạn mà API chọn.
    - Đường trùng tên ở nơi khác vẫn phải dựa vào kết quả có kèm phường.
@@ -423,7 +574,8 @@ npx prisma migrate deploy
 
 ## 8. Biến môi trường (chỉ ghi tên, không ghi giá trị)
 
-- Root `.env`: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_BRANCH=quang_testing`, `GEOCODING_API_KEY`, `CLOUDINARY_*`, Stripe, JWT, `TASK_PIN_SECRET` (cho Completion PIN, ít nhất 32 ký tự; không có thì dùng `JWT_SECRET`), ...
+- Root `.env`: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_BRANCH=quang_testing`, `GEOCODING_API_KEY`, `CLOUDINARY_*`, Stripe, JWT, `TASK_PIN_SECRET` (cho Completion PIN, ít nhất 32 ký tự; không có thì dùng `JWT_SECRET`), `AI_SERVICE_URL`, `AI_SERVICE_KEY`, `AI_SERVICE_TIMEOUT_MS`, ...
+- `ai-service/.env`: `AI_SERVICE_KEY` (giống backend), `VND_PER_SGD_MARKET`, `AI_CORS_ORIGINS`
 - `frontend-web/.env`: `VITE_CLOUDINARY_*`
 - `frontend-mobile/.env`: `EXPO_PUBLIC_CLOUDINARY_*`, `EXPO_PUBLIC_API_URL`
 

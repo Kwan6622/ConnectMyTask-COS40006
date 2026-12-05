@@ -9,6 +9,7 @@ import {
 import { PaperAirplaneIcon } from '@heroicons/react/24/solid';
 import { api } from '../../services/api';
 import { MessageBubble, type ChatRole } from './MessageBubble';
+import { asApiError } from '../../utils/apiError';
 
 interface ChatMessage {
   id: string;
@@ -87,7 +88,8 @@ export const ChatWidget: React.FC = () => {
 
       const reply = String(response.data?.reply || '').trim() || FALLBACK_ERROR_TEXT;
       setMessages((prev) => [...prev, createMessage('assistant', reply)]);
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const errorText = String(error?.response?.data?.message || '').trim() || FALLBACK_ERROR_TEXT;
       setMessages((prev) => [...prev, createMessage('assistant', errorText, trimmed)]);
     } finally {

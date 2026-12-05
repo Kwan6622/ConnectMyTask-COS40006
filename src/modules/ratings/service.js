@@ -1,6 +1,8 @@
 const ratingsRepository = require('./repository');
 
-const COMPLETED_STATUSES = new Set(['COMPLETED']);
+// Confirming completion releases the escrow at once, so a finished task is usually already PAID
+// (also after the 24h auto payout or a dispute settled in the provider's favour).
+const COMPLETED_STATUSES = new Set(['COMPLETED', 'AWAITING_PAYMENT', 'PAID']);
 
 function toNumber(value) {
   const parsed = Number(value);
@@ -117,6 +119,13 @@ async function getUserRatings(userIdRaw) {
   if (!Number.isInteger(userId) || userId <= 0) {
     const err = new Error('Invalid user id');
     err.statusCode = 400;
+    throw err;
+  }
+  // Only providers are rated; requesters have no ratings to show.
+  const target = await ratingsRepository.findUserRole(userId);
+  if (!target || toRole(target.role) !== 'PROVIDER') {
+    const err = new Error('Ratings are only kept for providers');
+    err.statusCode = 404;
     throw err;
   }
 

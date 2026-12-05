@@ -664,6 +664,10 @@ export default function TaskProgressPage(): React.ReactElement {
                     <Text style={styles.disputeReason}>{dispute.reason.replaceAll("_", " ")}</Text>
                     <Text style={styles.disputeStatus}>{dispute.status}</Text>
                     {dispute.description ? <Text style={styles.disputeBody}>{dispute.description}</Text> : null}
+                    {dispute.adminNote && !["OPEN", "UNDER_REVIEW"].includes(dispute.status) ? (
+                      <Text style={styles.disputeBody}>Admin decision: {dispute.adminNote}{dispute.resolution && dispute.resolution !== dispute.adminNote ? `
+${dispute.resolution}` : ""}</Text>
+                    ) : null}
                   </View>
                 ))}
               </View>

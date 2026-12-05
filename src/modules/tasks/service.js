@@ -2,7 +2,7 @@ const taskRepository = require('./repository');
 const notificationRepository = require('../notifications/repository');
 const paymentService = require('../payments/service');
 const trackingService = require('../tracking/service');
-const { evaluateTaskRisk } = require('./riskEvaluator');
+const { assessTaskRisk } = require('./riskEvaluator');
 const { generateSuggestedSubtasks } = require('./subtaskTemplates');
 const { verifyAddress } = require('../geocoding/service');
 const { getWard, resolveWard, formatWardLocation } = require('../../shared/administrativeUnits');
@@ -10,6 +10,7 @@ const nearby = require('./nearby');
 const expiry = require('./expiry');
 const schedule = require('./schedule');
 const warnings = require('../users/warnings');
+const { planDisputeSettlement, describePlan } = require('./disputeSettlement');
 
 const GLOBAL_MAX_BIDS = 100;
 // Statuses that appear when browsing tasks (open for bids).
@@ -528,7 +529,7 @@ async function getRepostSuggestions(id, currentUser) {
   return {
     task: toPublicTask(task, currentUser),
     bidCount: Number(task._count?.bids || 0),
-    suggestions: expiry.buildRepostSuggestions(task, { bidCount: Number(task._count?.bids || 0) }),
+    suggestions: await expiry.buildRepostSuggestions(task, { bidCount: Number(task._count?.bids || 0) }),
   };
 }
 
@@ -547,7 +548,7 @@ async function repostTask(id, payload, currentUser) {
     category: payload.category ?? task.category,
     budget: payload.budget ?? task.budget,
   };
-  const risk = evaluateTaskRisk(next);
+  const risk = await assessTaskRisk(next, { userId: task.createdById, excludeTaskId: task.id, location: task.location });
   const updated = await taskRepository.repostTask(task.id, {
     ...next,
     dueDate,
@@ -562,6 +563,9 @@ async function repostTask(id, payload, currentUser) {
     budget: next.budget,
     dueDate,
     riskLevel: risk.riskLevel,
+    riskSource: risk.source,
+    riskModelVersion: risk.modelVersion,
+    riskSignals: risk.signals,
   });
   return toPublicTask(await getTaskById(task.id), currentUser);
 }
@@ -599,12 +603,12 @@ async function createTask(payload, currentUser) {
 
   const dueDate = parseDueDate(payload.dueDate || payload.deadline);
 
-  const risk = evaluateTaskRisk({
+  const risk = await assessTaskRisk({
     category: payload.category,
     budget: payload.budget,
     title: payload.title,
     description: payload.description,
-  });
+  }, { userId: currentUser.id, location: ward.location });
 
   const createPayload = {
     title: payload.title,
@@ -641,6 +645,9 @@ async function createTask(payload, currentUser) {
     dueDate,
     riskLevel: risk.riskLevel,
     isSuspicious: risk.isSuspicious,
+    riskSource: risk.source,
+    riskModelVersion: risk.modelVersion,
+    riskSignals: risk.signals,
     maxBids: createPayload.maxBids,
     generatedSubtasks: suggestedSubtasks.length,
   });
@@ -792,14 +799,14 @@ async function updateTask(id, payload, currentUser) {
     ? updatePayload.budget
     : task.budget;
 
-  const risk = evaluateTaskRisk({
+  const risk = await assessTaskRisk({
     category: nextCategory,
     budget: nextBudget,
     title: Object.prototype.hasOwnProperty.call(updatePayload, 'title') ? updatePayload.title : task.title,
     description: Object.prototype.hasOwnProperty.call(updatePayload, 'description')
       ? updatePayload.description
       : task.description,
-  });
+  }, { userId: task.createdById, excludeTaskId: task.id, location: task.location });
   updatePayload.isSuspicious = risk.isSuspicious;
   updatePayload.suspiciousReason = risk.suspiciousReason;
   updatePayload.riskLevel = risk.riskLevel;
@@ -1398,6 +1405,102 @@ async function listTaskDisputes(taskId, currentUser) {
   return taskRepository.listDisputesForTask(taskId);
 }
 
+/** Put a disputed task back where it stopped (complaint rejected or closed without settlement). */
+async function resumeDisputedTask(task) {
+  const paymentsRepository = require('../payments/repository');
+  const progressCount = await taskRepository.countProgressUpdatesForTask(task.id);
+  const funded = await paymentsRepository.findLatestSuccessfulEscrowDeposit(task.id);
+  const providerFinished = funded && task.assignedProviderId
+    && await paymentsRepository.hasProviderCompletionConfirmation(task.id, task.assignedProviderId);
+  let status = 'ASSIGNED';
+  if (providerFinished) status = 'PENDING_CONFIRMATION';
+  else if (funded && progressCount > 0) status = 'IN_PROGRESS';
+  return taskRepository.updateTask(task.id, {
+    status,
+    escrowStatus: task.escrowStatus === 'FROZEN' ? (funded ? 'HELD' : 'PENDING_DEPOSIT') : task.escrowStatus,
+    paymentStatus: task.paymentStatus === 'FROZEN' ? (funded ? 'ESCROW_HELD' : 'ESCROW_PENDING') : task.paymentStatus,
+  });
+}
+
+/** SETTLE: money split by severity, warning for whoever was at fault (see disputeSettlement.js). */
+async function settleDispute(task, dispute, payload, currentUser) {
+  if (!['OPEN', 'UNDER_REVIEW'].includes(dispute.status)) {
+    throw Object.assign(new Error('This dispute is already closed'), { statusCode: 409 });
+  }
+  if (task.status !== 'DISPUTED') {
+    throw Object.assign(new Error('The task is no longer under dispute'), { statusCode: 409 });
+  }
+  const plan = planDisputeSettlement(task, dispute, payload);
+  const resolution = payload.resolution.trim();
+
+  let updatedTask;
+  let split = null;
+  if (plan.finding === 'INVALID') {
+    updatedTask = await resumeDisputedTask(task);
+  } else if (['HELD', 'FROZEN'].includes(task.escrowStatus)
+    && await require('../payments/repository').findLatestSuccessfulEscrowDeposit(task.id)) {
+    const result = await paymentService.settleDisputedEscrow(task.id, currentUser, {
+      providerPercent: plan.providerPercent,
+      reason: `Dispute #${dispute.id}: ${resolution}`,
+    });
+    updatedTask = result.task;
+    split = result.split;
+  } else {
+    // Valid complaint but no money was ever held: nothing to split, the job ends here.
+    updatedTask = await taskRepository.updateTask(task.id, {
+      status: 'CANCELLED',
+      escrowStatus: task.escrowStatus === 'FROZEN' ? 'NONE' : task.escrowStatus,
+      paymentStatus: task.paymentStatus === 'FROZEN' ? 'UNPAID' : task.paymentStatus,
+      canceledAt: new Date(),
+      cancellationReason: `Dispute #${dispute.id}: ${resolution}`,
+    });
+  }
+
+  let warning = null;
+  let warningError = null;
+  if (plan.warnUserId) {
+    try {
+      warning = await warnings.changeWarnings(plan.warnUserId, {
+        change: 1,
+        reason: plan.finding === 'INVALID'
+          ? `False dispute on task "${task.title}": ${resolution}`
+          : `Dispute upheld against you on task "${task.title}" (${plan.severity.toLowerCase()}): ${resolution}`,
+        taskId: task.id,
+        createdById: currentUser.id,
+      });
+    } catch (error) {
+      warningError = error.message; // e.g. account already removed; the settlement still stands
+    }
+  }
+
+  const summary = describePlan(plan);
+  const updatedDispute = await taskRepository.updateDispute(dispute.id, {
+    status: plan.disputeStatus,
+    resolution,
+    adminNote: summary,
+    resolvedById: currentUser.id,
+  });
+
+  await logActivity(task.id, currentUser.id, 'DISPUTE_SETTLED', `Admin settled dispute #${dispute.id}. ${summary}`, {
+    disputeId: dispute.id,
+    finding: plan.finding,
+    severity: plan.severity,
+    compensationPercent: plan.compensationPercent,
+    providerPercent: plan.providerPercent,
+    openerRole: plan.openerRole,
+    warnedUserId: warning ? plan.warnUserId : null,
+    warnedRole: warning ? plan.warnRole : null,
+    warningError,
+    split,
+  });
+  await notifyTaskParties(updatedTask, {
+    senderId: currentUser.id,
+    message: `Admin decision on the dispute for "${task.title}": ${summary}`,
+  });
+
+  return { success: true, dispute: updatedDispute, task: updatedTask, settlement: { ...plan, split, warningIssued: Boolean(warning), warningError } };
+}
+
 async function reviewDisputeByAdmin(taskId, disputeId, payload, currentUser) {
   assertAdminRole(currentUser);
 
@@ -1408,6 +1511,9 @@ async function reviewDisputeByAdmin(taskId, disputeId, payload, currentUser) {
     throw err;
   }
 
+  let task = await getTaskById(taskId);
+  if (payload.action === 'SETTLE') return settleDispute(task, dispute, payload, currentUser);
+
   const updatedDispute = await taskRepository.updateDispute(disputeId, {
     status: payload.status,
     resolution: payload.resolution || null,
@@ -1415,17 +1521,21 @@ async function reviewDisputeByAdmin(taskId, disputeId, payload, currentUser) {
     resolvedById: currentUser.id,
   });
 
-  let task = await getTaskById(taskId);
-
   if (payload.action === 'REFUND_ESCROW') {
     const refundResult = await paymentService.refundEscrowForTask(taskId, currentUser, {
       reason: payload.resolution || 'Admin dispute resolution refund',
     });
     task = refundResult.task;
   } else if (payload.action === 'RELEASE_ESCROW') {
-    const releaseResult = await paymentService.releaseEscrowForTask(taskId, currentUser, {
-      reason: payload.resolution || 'Admin dispute resolution release',
-    });
+    // A disputed task is DISPUTED/FROZEN, which the normal release path rejects: settle 100% to the provider.
+    const releaseResult = task.status === 'DISPUTED'
+      ? await paymentService.settleDisputedEscrow(taskId, currentUser, {
+        providerPercent: 100,
+        reason: payload.resolution || 'Admin dispute resolution release',
+      })
+      : await paymentService.releaseEscrowForTask(taskId, currentUser, {
+        reason: payload.resolution || 'Admin dispute resolution release',
+      });
     task = releaseResult.task;
   } else if (payload.action === 'FORCE_CANCEL') {
     task = await taskRepository.updateTask(taskId, {
@@ -1434,13 +1544,7 @@ async function reviewDisputeByAdmin(taskId, disputeId, payload, currentUser) {
       cancellationReason: payload.resolution || 'Cancelled by admin decision',
     });
   } else if (task.status === 'DISPUTED' && ['REJECTED', 'CLOSED'].includes(payload.status)) {
-    const progressCount = await taskRepository.countProgressUpdatesForTask(taskId);
-    const funded = await require('../payments/repository').findLatestSuccessfulEscrowDeposit(taskId);
-    task = await taskRepository.updateTask(taskId, {
-      status: funded && progressCount > 0 ? 'IN_PROGRESS' : 'ASSIGNED',
-      escrowStatus: task.escrowStatus === 'FROZEN' ? (funded ? 'HELD' : 'PENDING_DEPOSIT') : task.escrowStatus,
-      paymentStatus: task.paymentStatus === 'FROZEN' ? (funded ? 'ESCROW_HELD' : 'ESCROW_PENDING') : task.paymentStatus,
-    });
+    task = await resumeDisputedTask(task);
   }
 
   await logActivity(taskId, currentUser.id, 'DISPUTE_REVIEWED', `Admin reviewed dispute #${disputeId}.`, {

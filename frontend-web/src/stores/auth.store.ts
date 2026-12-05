@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { api } from '../services/api';
 import type { User } from '../types';
 import { storage } from '../utils';
+import { asApiError } from '../utils/apiError';
 
 interface AuthState {
   user: User | null;
@@ -48,7 +49,8 @@ export const useAuthStore = create<AuthState>()(
           });
           localStorage.setItem('accessToken', response.data.accessToken);
           storage.set('auth_token', response.data.accessToken);
-        } catch (error: any) {
+        } catch (caught) {
+          const error = asApiError(caught);
           const message =
             error?.response?.data?.message ||
             error?.message ||
@@ -72,7 +74,8 @@ export const useAuthStore = create<AuthState>()(
           });
           localStorage.setItem('accessToken', response.data.accessToken);
           storage.set('auth_token', response.data.accessToken);
-        } catch (error: any) {
+        } catch (caught) {
+          const error = asApiError(caught);
           const message =
             error?.response?.data?.message ||
             error?.response?.data?.error ||
@@ -116,7 +119,8 @@ export const useAuthStore = create<AuthState>()(
               : null,
             isLoading: false,
           }));
-        } catch (error: any) {
+        } catch (caught) {
+          const error = asApiError(caught);
           set({
             error: error?.response?.data?.message || error.message || 'Failed to update profile',
             isLoading: false
@@ -133,7 +137,8 @@ export const useAuthStore = create<AuthState>()(
             user: state.user ? { ...state.user, ...response.data.user } : state.user,
             isLoading: false,
           }));
-        } catch (error: any) {
+        } catch (caught) {
+          const error = asApiError(caught);
           const message =
             error?.response?.data?.message ||
             error?.message ||

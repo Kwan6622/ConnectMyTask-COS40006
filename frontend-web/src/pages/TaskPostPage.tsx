@@ -26,6 +26,7 @@ import {
   ArrowRightIcon,
   PaperClipIcon,
 } from '@heroicons/react/24/outline';
+import { asApiError } from '../utils/apiError';
 
 interface TaskFormData {
   title: string;
@@ -152,7 +153,8 @@ export const TaskPostPage: React.FC = () => {
           latitude: Number(response.data.latitude),
           longitude: Number(response.data.longitude),
         });
-      } catch (error: any) {
+      } catch (caught) {
+        const error = asApiError(caught);
         if (cancelled) return;
         setAddressVerification({
           status: 'error',
@@ -221,7 +223,7 @@ export const TaskPostPage: React.FC = () => {
         factorsUsed: Array.isArray(response.data?.factorsUsed) ? response.data.factorsUsed : [],
       });
       toast.success('AI budget suggestion generated');
-    } catch (error) {
+    } catch {
       toast.error('Failed to get AI budget suggestion');
     } finally {
       setIsGettingAiBudgetSuggestion(false);
@@ -275,7 +277,8 @@ export const TaskPostPage: React.FC = () => {
       const task = await createTask(taskData);
       toast.success('Task posted successfully!');
       navigate(`/tasks/${task.id}`);
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const details = error?.response?.data?.details;
       const firstDetailMessage =
         Array.isArray(details) && details.length > 0

@@ -8,6 +8,7 @@ import { Card } from '../components/common/Card';
 import toast from 'react-hot-toast';
 import { EnvelopeIcon, LockClosedIcon } from '@heroicons/react/24/outline';
 import { CityWardPicker, type CityWardValue } from '../components/location/CityWardPicker';
+import { asApiError } from '../utils/apiError';
 
 interface LoginFormData {
   email: string;
@@ -33,7 +34,7 @@ export const LoginPage: React.FC = () => {
   const loginForm = useForm<LoginFormData>();
   const signupForm = useForm<SignupFormData>();
 
-  const from = (location.state as any)?.from?.pathname || '/';
+  const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || '/';
 
   const handleLogin = async (data: LoginFormData) => {
     setIsLoading(true);
@@ -42,7 +43,8 @@ export const LoginPage: React.FC = () => {
       await login(data.email, data.password);
       toast.success('Welcome back! Logged in successfully.');
       navigate(from, { replace: true });
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const message =
         error?.response?.data?.message ||
         error?.message ||
@@ -76,7 +78,8 @@ export const LoginPage: React.FC = () => {
       setIsLogin(true);
       signupForm.reset();
       setPlace({ cityId: null, wardId: null });
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       const backendMessage =
         error?.response?.data?.message ||
         error?.message ||

@@ -61,7 +61,7 @@ export const HomePage: React.FC = () => {
 
   useEffect(() => {
     fetchTasks();
-  }, []);
+  }, [fetchTasks]);
 
   const effectiveSearch = isDraftDirty ? draftSearch : (filters.search || '');
   const effectiveStatus = isDraftDirty ? draftStatus : String(filters.status || '');

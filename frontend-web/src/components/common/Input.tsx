@@ -13,7 +13,8 @@ interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
   ({ className, label, error, register, icon, leftIcon, rightIcon, helperText, id, ...props }, ref) => {
-    const inputId = id || props.name || `input-${Math.random()}`;
+    const generatedId = React.useId();
+    const inputId = id || props.name || generatedId;
     const finalLeftIcon = icon || leftIcon;
 
     return (

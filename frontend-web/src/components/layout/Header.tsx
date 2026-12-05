@@ -100,8 +100,9 @@ export const Header: React.FC = () => {
       try {
         const response = await api.notifications.getMine();
         const rawData = response.data;
-        const items = Array.isArray(rawData) ? rawData : rawData.items || [];
-        const mapped: HeaderNotification[] = items.slice(0, 10).map((item: any) => ({
+        type RawNotification = Omit<HeaderNotification, 'id' | 'title'> & { id: string | number };
+        const items: RawNotification[] = Array.isArray(rawData) ? rawData : rawData.items || [];
+        const mapped: HeaderNotification[] = items.slice(0, 10).map((item) => ({
           id: String(item.id),
           createdAt: item.createdAt || '',
           title: item.task?.title,
