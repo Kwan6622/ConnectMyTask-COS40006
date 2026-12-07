@@ -205,13 +205,14 @@ async function requestAssistantReply(systemPrompt, input) {
   let lastStatus = 0;
   const requestDeadline = Date.now() + 65000;
 
-  for (const model of modelsToTry) {
+  for (const [modelIndex, model] of modelsToTry.entries()) {
     const remainingMs = requestDeadline - Date.now();
     if (remainingMs <= 0) {
       lastProviderMessage = 'Gemini request time budget expired';
       lastStatus = 504;
       break;
     }
+    const modelTimeoutMs = Math.min(modelIndex === 0 ? 50000 : 10000, remainingMs);
 
     let response;
     try {
@@ -234,16 +235,19 @@ async function requestAssistantReply(systemPrompt, input) {
             },
             store: false,
           }),
-          signal: AbortSignal.timeout(Math.min(50000, remainingMs)),
+          signal: AbortSignal.timeout(modelTimeoutMs),
         }
       );
     } catch (error) {
-      lastProviderMessage = error?.name === 'TimeoutError' || error?.name === 'AbortError'
+      const requestErrorMessage = error?.name === 'TimeoutError' || error?.name === 'AbortError'
         ? 'Gemini request timed out'
         : String(error?.message || 'Gemini network request failed');
-      lastStatus = 504;
       // eslint-disable-next-line no-console
-      console.warn(`[chat] Gemini request failed (model=${model}): ${lastProviderMessage}`);
+      console.warn(`[chat] Gemini request failed (model=${model}): ${requestErrorMessage}`);
+      if (modelIndex === 0 || ![429, 503].includes(lastStatus)) {
+        lastProviderMessage = requestErrorMessage;
+        lastStatus = 504;
+      }
       continue;
     }
 
@@ -294,7 +298,7 @@ async function requestAssistantReply(systemPrompt, input) {
       providerMessage
     );
 
-    if (!isDemandError) {
+    if (!isDemandError || (modelIndex > 0 && response.status === 503)) {
       break;
     }
   }
@@ -323,7 +327,9 @@ async function requestAssistantReply(systemPrompt, input) {
   }
 
   const err = new Error(message);
-  err.statusCode = 502;
+  err.statusCode = lastStatus === 429 || lastStatus === 503 || lastStatus === 504
+    ? lastStatus
+    : 502;
   throw err;
 }
 
@@ -408,4 +414,5 @@ module.exports = {
   sendChat,
   getChatHistory,
   clearChatHistory,
+  requestAssistantReply,
 };
