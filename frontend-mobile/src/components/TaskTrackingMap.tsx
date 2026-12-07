@@ -10,9 +10,9 @@ import { colors, radius } from "@/theme/tokens";
 import { useMapTouchLock } from "@/components/ScrollLock";
 import { buildVerificationEvidence } from "@/utils/locationVerification";
 import {
-  isBackgroundLocationSharing,
-  startBackgroundLocationSharing,
-  stopBackgroundLocationSharing,
+  isLocationSharing,
+  startLocationSharing,
+  stopLocationSharing,
 } from "@/utils/backgroundLocation";
 import { isProvider } from "@/utils/taskUtils";
 
@@ -270,7 +270,7 @@ export function TaskTrackingMap({ task, user }: TaskTrackingMapProps): React.Rea
 
   const stopSharing = useCallback(async () => {
     try {
-      await stopBackgroundLocationSharing(task.id);
+      await stopLocationSharing(task.id);
       setIsSharing(false);
     } catch (error: any) {
       if (mountedRef.current) {
@@ -354,7 +354,7 @@ export function TaskTrackingMap({ task, user }: TaskTrackingMapProps): React.Rea
     setIsStarting(true);
     setSharingError("");
     try {
-      await startBackgroundLocationSharing(task.id);
+      await startLocationSharing(task.id);
       if (!mountedRef.current) return;
       setIsSharing(true);
     } catch (error: any) {
@@ -387,7 +387,7 @@ export function TaskTrackingMap({ task, user }: TaskTrackingMapProps): React.Rea
 
   useEffect(() => {
     let mounted = true;
-    isBackgroundLocationSharing(task.id)
+    isLocationSharing(task.id)
       .then((sharing) => {
         if (mounted) setIsSharing(sharing);
       })
@@ -530,6 +530,11 @@ export function TaskTrackingMap({ task, user }: TaskTrackingMapProps): React.Rea
       ) : null}
       {loadError ? <Text accessibilityRole="alert" style={styles.errorText}>{loadError}</Text> : null}
       {sharingError ? <Text accessibilityRole="alert" style={styles.errorText}>{sharingError}</Text> : null}
+      {Platform.OS === "ios" ? (
+        <Text style={styles.helperText}>
+          On iOS, GPS sharing runs while the app is open. Locking the screen or switching apps may pause updates.
+        </Text>
+      ) : null}
       {assignedProvider ? (
         <View style={styles.actions}>
           <Button

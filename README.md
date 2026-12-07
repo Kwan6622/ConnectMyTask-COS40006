@@ -181,6 +181,10 @@ npm run ipad
 npm run ios
 ```
 
+#### Test iOS foreground location sharing
+
+On iOS, **Start sharing journey** sends GPS updates while ConnectMyTask is open. If the app is backgrounded or the screen is locked, iOS may pause updates; background sharing is not enabled for iOS. Expo Go can be used to test this foreground behavior. Allow location access while using the app and keep the app open during the test.
+
 #### Test Android background location sharing
 
 Background location sharing requires the **native Android app**; Expo Go and the web app do not support this foreground service. Use a physical Android device or emulator and set `EXPO_PUBLIC_API_URL` to an API address that device can reach before building (the computer's LAN IP for a physical device, or `http://10.0.2.2:4000/api` for an emulator). Rebuild and reinstall after changing the URL.

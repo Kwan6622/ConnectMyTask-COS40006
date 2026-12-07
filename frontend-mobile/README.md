@@ -196,6 +196,7 @@ computer's Wi-Fi IPv4 address (for example, `172.16.5.3`). Do not use
 Notes:
 - Android emulator automatically maps `localhost` API host to `10.0.2.2`
 - Real device on same Wi-Fi uses Expo LAN host rewrite automatically
+- iOS supports foreground GPS sharing while the app is open. iOS may pause updates when the app is backgrounded or the screen is locked.
 - The Android background location service requires the native build installed by `npm run android:native`; Expo Go does not include this app-specific native service.
 
 ### API Configuration
