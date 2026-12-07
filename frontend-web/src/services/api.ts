@@ -166,6 +166,12 @@ class ApiService {
       message: string;
       history?: Array<{ role: 'user' | 'assistant'; content: string }>;
     }) => this.api.post('/chat', data, { timeout: 75000 }),
+    reviewTaskDescription: (data: { title: string; category: string; description: string }) =>
+      this.api.post<{
+        isVague: boolean;
+        feedback: string;
+        suggestedDescription: string;
+      }>('/chat/task-description-feedback', data, { timeout: 75000 }),
     getHistory: () => this.api.get('/chat/history'),
     clearHistory: () => this.api.delete('/chat/history'),
   };
